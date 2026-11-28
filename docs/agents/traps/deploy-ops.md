@@ -21,6 +21,7 @@ The text is the original's, one sentence a line.
 
 - A rehearsal redeploy is three steps that can be parted (2026-11-25): the database, the API, the web. A session that stops between them (a usage limit did, for two days) leaves the old web on the new API, which works because the web ignores fields it does not know; the other order does not. After each step check that it happened and do not trust a filtered log: `wrangler deployments list --env devnet` for a Worker's newest version and time, the board's answer before and after for the API (the same coins in the same order), and the site in a browser for the web.
   Run the UI suite on `main` first when the merge changed `packages/contract` and its lane did not run it: the web parses every answer against the contract.
+  Read the operator's overview after a redeploy too (`GET /v1/operator/overview`: the latest run of every job, and the open alerts): `/health` and the board answer while every job that reads the chain fails, as the rehearsal's did for three days from 2026-11-24, when the plan behind its `RPC_URL` had used up its allowance (`429 Too Many Requests: max usage reached`, #289), and two redeploy checks did not see it.
 
 - Devnet has no CPMM config with a 1% creator fee; the rehearsal uses `5MxLgy9oPdTC3YgkiePHqr3EoCRD9uLVYRQS2ANAs7wy` (0.25%), which the local chain cloned until 2026-10-25, when it switched to the data of mainnet's `CRRS5i...` (1%) at the devnet-derived address `DHHEU8...`.
   Devnet's LaunchLab also quotes only 4 GlobalConfigs, 2 of them priced (SOL and a devnet USDC clone), so the rehearsal's landing says "any of the 2 assets" and its launch form offers two pairs where mainnet's read 614 and 585 launchable (2026-10-15): what a page shows comes from the chain the API is on, never a setting.
@@ -50,3 +51,9 @@ The text is the original's, one sentence a line.
 - `info@stoker.markets` receives through Cloudflare Email Routing (forwarded to the owner's Gmail) and sends from that Gmail through Brevo's SMTP relay, which signs with the domain's DKIM key (`brevo1` and `brevo2._domainkey`); sending through `smtp.gmail.com` instead brings back Outlook's "can't verify the sender" banner.
   The method, a checklist and a DNS checker are in https://github.com/imDev2023/custom-domain-email.
   The Brevo SMTP key expires after 90 days without use.
+
+## EVM chains' server keys (#254)
+
+- Each EVM deployment's jobs read two Worker secrets, `<CHAIN>_KEEPER_KEY` and `<CHAIN>_LADDER_KEY` (32-byte hex private keys); neither is set anywhere today, and only the owner sets them, after the Admin has appointed their addresses in that chain's StokerKeys (propose, then accept from the key itself).
+- The Keeper pays every job's gas and the chain's Volume Rebates from its own balance, which the owner funds by hand; under `keeperMinBalance` (0.01 of the native asset unless the deployment sets it) the chain's `keeper_low` alert opens and no rebate is paid.
+- `GET /v1/operator/evm-keys` shows each key's address on the chain, whether this API holds it, and the Keeper's balance.

@@ -6658,7 +6658,7 @@ export const burnDestinationAbi = [
   }
 ] as const;
 
-export const liquidityDestinationAbi = [
+export const holdersDestinationAbi = [
   {
     "type": "constructor",
     "inputs": [
@@ -6741,6 +6741,19 @@ export const liquidityDestinationAbi = [
   },
   {
     "type": "function",
+    "name": "distributor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract Distributor"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "hook",
     "inputs": [],
     "outputs": [
@@ -6748,19 +6761,6 @@ export const liquidityDestinationAbi = [
         "name": "",
         "type": "address",
         "internalType": "contract StokerHook"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "taxVault",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract TaxVault"
       }
     ],
     "stateMutability": "view"
@@ -6917,7 +6917,7 @@ export const liquidityDestinationAbi = [
   }
 ] as const;
 
-export const holdersDestinationAbi = [
+export const liquidityDestinationAbi = [
   {
     "type": "constructor",
     "inputs": [
@@ -7000,19 +7000,6 @@ export const holdersDestinationAbi = [
   },
   {
     "type": "function",
-    "name": "distributor",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract Distributor"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "hook",
     "inputs": [],
     "outputs": [
@@ -7020,6 +7007,19 @@ export const holdersDestinationAbi = [
         "name": "",
         "type": "address",
         "internalType": "contract StokerHook"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "taxVault",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract TaxVault"
       }
     ],
     "stateMutability": "view"

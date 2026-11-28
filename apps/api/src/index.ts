@@ -25,10 +25,19 @@ import {
 } from "./launch";
 import { runJob, toJobRun, withLease } from "./jobs";
 import { runIndexers } from "./chains/indexers";
+import { runKeeper } from "./chains/evm/keeper";
+import { runEvmLadder } from "./chains/evm/ladder";
+import { runEvmQuotes } from "./chains/evm/prices";
+import { runEvmRebates } from "./chains/evm/rebates";
+import { operatorEvmRoutes } from "./routes/evm";
 import { evmChains, withoutRpcUrl } from "./chains/evm/config";
 import { openFailures, replayEvmChain, ReplayRefused } from "./chains/evm/indexer";
 import { chainFilter } from "./chains/filter";
 import { chainRoutes } from "./routes/chains";
+import { evmLaunchRoutes } from "./evm/launchRoutes";
+import { prepareEvmLaunch } from "./evm/launch";
+import { reportEvmTransaction } from "./evm/report";
+import { evmTradeRoutes } from "./evm/tradeRoutes";
 import { arweaveUrl, metadataDocument, signedItems, signMetadataItems, uploadMetadata } from "./metadata";
 import { refreshQuoteRegistry } from "./quotes/registry";
 import { lockRewardTaxes } from "./rewardTax";
@@ -135,6 +144,10 @@ app.post("/v1/launches/prepare", async (c) => {
   const form = await c.req.formData().catch(() => {
     throw new HTTPException(400, { message: "expected multipart/form-data" });
   });
+  // A launch on an EVM chain (#253) names its chain and is prepared by that chain family's own path; with no chain, or
+  // Solana, everything below is Solana's, as it was.
+  const chain = form.get("chain");
+  if (typeof chain === "string" && chain !== "" && chain !== "solana") return prepareEvmLaunch(c, form);
   const fields = PrepareLaunchFields.safeParse(Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === "string")));
   if (!fields.success) return c.json({ error: "invalid launch fields", details: fields.error.issues }, 400);
   const image = form.get("image");
@@ -241,6 +254,14 @@ function indexingFailed(e: unknown): never {
 /** Fast path: the web app reports a confirmed signature so a Launch, trade or claim appears without waiting for the webhook. */
 app.post("/v1/transactions/:signature", async (c) => {
   const signature = c.req.param("signature");
+  // A transaction on an EVM chain (#253) is named by its hash and its chain; with no chain, or Solana, it is a signature.
+  const chain = c.req.query("chain");
+  if (chain !== undefined && chain !== "solana") {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(signature)) return c.json({ error: "invalid transaction hash" }, 400);
+    const { report, launched } = await reportEvmTransaction(c, signature as `0x${string}`, chain);
+    if (launched > 0) c.executionCtx.waitUntil(uploadAfterLaunch(c.env));
+    return c.json(report);
+  }
   if (!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)) return c.json({ error: "invalid signature" }, 400);
   const raw = await fetchRawTransaction(c.get("cfg").rpcUrl, signature);
   if (!raw) return c.json({ error: "transaction not found or not confirmed yet" }, 404);
@@ -250,11 +271,11 @@ app.post("/v1/transactions/:signature", async (c) => {
 });
 
 /**
- * What a coin on an EVM chain has so far (#252): itself, its trades and its candles. The rest of a coin's pages read
- * Solana's chain (its holders, its quote, its trust figures, its lock, its earnings, its rewards, its marks) and come to
- * the EVM chains slice by slice (#253 to #256), so for an EVM coin they answer 404 by name, never a Solana error.
+ * What a coin on an EVM chain has so far: itself, its trades and its candles (#252), and its quote (#253). The rest of a
+ * coin's pages read Solana's chain (its holders, its trust figures, its lock, its earnings, its rewards, its marks) and
+ * come to the EVM chains slice by slice (#254 to #256), so for an EVM coin they answer 404 by name, never a Solana error.
  */
-const EVM_COIN_READS = new Set(["trades", "candles"]);
+const EVM_COIN_READS = new Set(["trades", "candles", "quote", "ledger"]);
 app.use("/v1/launches/:mint/:part{.+}", async (c, next) => {
   const part = c.req.param("part");
   if (/^0x[0-9a-fA-F]{40}$/.test(c.req.param("mint")) && !EVM_COIN_READS.has(part)) {
@@ -264,6 +285,8 @@ app.use("/v1/launches/:mint/:part{.+}", async (c, next) => {
 });
 
 app.route("/v1", chainRoutes);
+app.route("/v1", evmLaunchRoutes);
+app.route("/v1", evmTradeRoutes);
 app.route("/v1", launchRoutes);
 app.route("/v1", launchModeRoutes);
 app.route("/v1", copyRoutes);
@@ -303,6 +326,7 @@ app.route("/v1/operator", operatorAirdropRoutes);
 app.route("/v1/operator", operatorMintKeyRoutes);
 app.route("/v1/operator", operatorRegionRoutes);
 app.route("/v1/operator", operatorMarkRoutes);
+app.route("/v1/operator", operatorEvmRoutes);
 
 /**
  * Runs one scheduled job now, as its Cron Trigger would, and answers with the run: 500 with the failed run when it
@@ -362,6 +386,15 @@ app.post("/v1/operator/jobs/rebates", (c) => {
 /** Every polled chain's Indexer (#252): the EVM chains', which read our contracts' events up to each chain's finality depth. */
 app.post("/v1/operator/jobs/indexer", (c) => manualJob(c, "indexer", () => runIndexers(c.env, c.get("cfg"), c.get("db"))));
 
+/**
+ * The EVM chains' jobs (#254), each run on every chain `EVM_DEPLOYMENTS` names: the Keeper's calls anyone may make, the
+ * ladder key's tier raises, the chains' Volume Rebates and their Quote Assets' prices.
+ */
+app.post("/v1/operator/jobs/keeper", (c) => manualJob(c, "keeper", () => runKeeper(c.env, c.get("cfg"), c.get("db"))));
+app.post("/v1/operator/jobs/evm-ladder", (c) => manualJob(c, "evm-ladder", () => runEvmLadder(c.env, c.get("cfg"), c.get("db"))));
+app.post("/v1/operator/jobs/evm-rebates", (c) => manualJob(c, "evm-rebates", () => runEvmRebates(c.env, c.get("cfg"), c.get("db"))));
+app.post("/v1/operator/jobs/evm-quotes", (c) => manualJob(c, "evm-quotes", () => runEvmQuotes(c.env, c.get("db"), quoteMarket(c.env))));
+
 /** The transactions an EVM chain's Indexer could not write and has not written since (#279): those it is trying again, and those set aside. */
 app.get("/v1/operator/indexer/failures", async (c) => {
   const chain = chainFilter(c);
@@ -387,7 +420,8 @@ app.post("/v1/operator/indexer/replay", async (c) => {
   const deployment = evmChains(c.env).find((d) => d.chain === body.data.chain);
   if (!deployment) return c.json({ error: `this API reads no EVM chain called ${body.data.chain}` }, 400);
   try {
-    const replay = await withLease(c.get("db"), "indexer", () => replayEvmChain(c.get("db"), deployment, body.data));
+    // With the platform's settings, as the Indexer's own run has them: a replayed launch takes its prepared record (#253).
+    const replay = await withLease(c.get("db"), "indexer", () => replayEvmChain(c.get("db"), { ...deployment, platform: c.get("cfg") }, body.data));
     if (!replay) return c.json({ error: "the Indexer is running: ask again when its run has ended" }, 409);
     await notifyPending(c.get("db"), c.get("cfg"));
     return c.json(replay.done);
@@ -485,6 +519,8 @@ export default {
       // Every job takes its lease: a slow run overlapping the next Cron Trigger, or a manual run, must never act twice.
       if (run(CRONS.quoteRegistry)) {
         await job(runJob(db, "quote-registry", () => refreshQuoteRegistry({ db, cfg: config(env), market: quoteMarket(env), operations: operationsKey(env) }), { exclusive: true }));
+        // The EVM chains' Quote Asset prices (#254), after Solana's, so each chain's revenue is valued as Solana's is.
+        if (env.EVM_DEPLOYMENTS) await job(runJob(db, "evm-quotes", () => runEvmQuotes(env, db, quoteMarket(env)), { exclusive: true }));
         await job(pruneUsage(db));
       }
       // Launches that sold out but that Raydium has not migrated, and graduated Reward Launches whose tax is not locked yet.
@@ -508,6 +544,12 @@ export default {
         await job(runJob(db, "creator-forward", () => forwardCreatorShares({ db, cfg: config(env), operations: operationsKey(env) }), { exclusive: true }));
         // Then the traders' share (ADR 0021): a Rebate Week that has ended is settled on what was just collected, and paid.
         await job(runJob(db, "rebates", () => runRebates({ db, cfg: config(env), operations: operationsKey(env) }), { exclusive: true }));
+        // The EVM chains' (#254), after Solana's: each graduated coin's Active Days and tier raises, then each chain's
+        // Volume Rebates, paid on that chain in its native asset.
+        if (env.EVM_DEPLOYMENTS) {
+          await job(runJob(db, "evm-ladder", () => runEvmLadder(env, config(env), db), { exclusive: true }));
+          await job(runJob(db, "evm-rebates", () => runEvmRebates(env, config(env), db), { exclusive: true }));
+        }
       }
       // The Burn and Flywheel, on the hour's revenue, half an hour after the Fee Collector has claimed it.
       if (run(CRONS.burn)) {
@@ -517,6 +559,9 @@ export default {
       // Reward Rounds: harvest each Reward Launch's tax, open a round where enough has collected, pay the open ones.
       if (run(CRONS.rewardRounds))
         await job(runJob(db, "reward-rounds", () => runRewardRounds({ db, cfg: config(env), operations: operationsKey(env) }), { exclusive: true }));
+      // The Keeper's calls on each EVM chain (#254), after Solana's jobs: the Destinations' earnings, the Payout Calls
+      // and the Tax Vault's pieces, which take one piece a pool a minute at most.
+      if (run(CRONS.rewardRounds) && env.EVM_DEPLOYMENTS) await job(runJob(db, "keeper", () => runKeeper(env, config(env), db), { exclusive: true }));
       // Posts on X naming the coins that traded lately (#160, ADR 0018), on the same ten-minute clock: a paid search per
       // coin, so it runs only once the owner has set the key, and never on a stack without one.
       if (run(CRONS.rewardRounds) && env.TWITTERAPI_API_KEY)

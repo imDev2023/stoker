@@ -18,10 +18,11 @@ import {
 import { createSolRoutes, type SolRoutes } from "@launchpad/localnet/routes";
 import { startTurboStandIn, type TurboStandIn } from "./turbo";
 import { startXStandIn } from "./x";
-import { deployStoker, deploymentOf, forkArgs, type EvmStackEnv } from "./evm";
+import { ROBINHOOD_CHAIN } from "@launchpad/evm";
+import { deployStoker, deploymentOf, forkArgs, serverKeyVars, type EvmStackEnv } from "./evm";
 
 export type { EvmStackEnv } from "./evm";
-export { deployStoker, deploymentOf, forkArgs } from "./evm";
+export { deployStoker, deploymentOf, forkArgs, QUOTE_CANDIDATES, serverKeyVars } from "./evm";
 export { startRpcStandIn, type RpcBehaviour, type RpcFault, type RpcRule, type RpcStandIn } from "./rpc";
 export { runMigrations } from "@launchpad/db/migrate";
 
@@ -491,7 +492,8 @@ export async function startStack(opts: StackOptions = {}): Promise<{ env: StackE
       PLATFORM_LOOKUP_TABLE: platform.lookupTable,
       GRADUATION_TARGET_LAMPORTS: platform.graduationTargetLamports,
       PRICE_SOURCE: "static",
-      QUOTE_PRICES_USD: JSON.stringify({ ...LOCAL_QUOTE_PRICES_USD, ...(unluckyQuote ? { [unluckyQuote]: "1" } : {}) }),
+      // ETH's twin on Solana prices Robinhood Chain's native asset (#254): $3,000, so an ETH is worth 20 SOL here.
+      QUOTE_PRICES_USD: JSON.stringify({ ...LOCAL_QUOTE_PRICES_USD, ...(unluckyQuote ? { [unluckyQuote]: "1" } : {}), [ROBINHOOD_CHAIN.native.priceTwin!]: "3000" }),
       QUOTE_TOKEN_LIST: JSON.stringify(LOCAL_QUOTE_TOKEN_LIST),
       QUOTE_LOGOS: JSON.stringify(LOCAL_QUOTE_LOGOS),
       OPERATIONS_KEY: JSON.stringify(Array.from(localnetKeys().operations.secretKey)),
@@ -546,7 +548,7 @@ export async function startStack(opts: StackOptions = {}): Promise<{ env: StackE
       ANON_PREPARE_RATE_LIMIT_PER_MINUTE: "1000000",
       SOL_ROUTE_SOURCE: "raydium-cpmm",
       SOL_ROUTE_POOLS: JSON.stringify(solRoutes.pools),
-      ...(evm ? { EVM_DEPLOYMENTS: JSON.stringify(deploymentOf(evm)), ROBINHOOD_RPC_URL: evm.rpcUrl } : {}),
+      ...(evm ? { EVM_DEPLOYMENTS: JSON.stringify(deploymentOf(evm)), ROBINHOOD_RPC_URL: evm.rpcUrl, ...serverKeyVars(evm) } : {}),
     };
     const api = await startApi({ port: apiPort, vars, databaseUrl: pg.url });
     cleanups.push(api.stop);
@@ -585,7 +587,9 @@ export async function startStack(opts: StackOptions = {}): Promise<{ env: StackE
         ["exec", "next", "dev", "--port", String(webPort), "--hostname", "127.0.0.1"],
         join(REPO, "apps", "web"),
         // A separate build directory, so tests never fight a developer's running `next dev` for its lock.
-        { NEXT_PUBLIC_API_URL: apiUrl, API_KEY: webApiKey, NEXT_DIST_DIR: `.next-test-${webPort}`, NEXT_TELEMETRY_DISABLED: "1" },
+        // The fork's chain is a preview chain of the test site (#253): shown only to a browser with the preview cookie, so every
+        // page a test opens without it is Solana's alone, as the site is deployed today.
+        { NEXT_PUBLIC_API_URL: apiUrl, API_KEY: webApiKey, NEXT_DIST_DIR: `.next-test-${webPort}`, NEXT_TELEMETRY_DISABLED: "1", ...(evm ? { NEXT_PUBLIC_PREVIEW_CHAINS: evm.chain } : {}) },
       );
       // `next dev` may still be writing as it stops, so the removal tries again for a moment.
       cleanups.push(web.stop, () => rmSync(join(REPO, "apps", "web", `.next-test-${webPort}`), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));

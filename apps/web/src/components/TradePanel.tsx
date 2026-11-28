@@ -185,13 +185,18 @@ export function TradePanel({
     next();
   }
 
-  // The phone's bar chooses the side as a press on the panel's own control would.
+  // The phone's bar chooses the side as a press on the panel's own control would: never while a trade is being
+  // prepared, signed or confirmed, when the panel's own control is off too, and a trade under review is dropped with
+  // the press, so the review never stands under the other side's words.
   useEffect(() => {
     if (!sideRequest) return;
+    if (step.kind !== "editing" && step.kind !== "reviewing") return;
     setError(null);
     setDone(null);
+    setStep({ kind: "editing" });
     setSide(sideRequest.side);
     setAmountText("");
+    // `step` is read as it stood when the bar was pressed; the press alone runs this.
   }, [sideRequest]);
 
   async function review() {
