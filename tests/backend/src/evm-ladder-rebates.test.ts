@@ -59,6 +59,9 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
       for (const c of coins) await deliverWebhook([(await trade(solanaTrader, c.mint, "buy", SOL(0.8))).signature]);
       const evmTrader = await evmWallet(10n);
       await swapExactIn(evmTrader, evmCoin, "buy", 2n * 10n ** 18n);
+      // A larger trader whose address will refuse ether, met first since the largest rebates are paid first.
+      const refuser = await evmWallet(10n);
+      await swapExactIn(refuser, evmCoin, "buy", 3n * 10n ** 18n);
       expect(weekOf(await clock())).toBe(week);
 
       // Each chain collects: Solana's Fee Collector, and on the EVM chain the Keeper's Payout Call to the Admin.
@@ -69,15 +72,25 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
       // The week ends on every clock, the EVM chain's `safe` block included.
       while (Math.min(Date.now(), await solanaTime(), await evmTime()) < ANCHOR + (week + 1) * weekMs() + 1_000) await sleep(500);
       await clients().test.mine({ blocks: 40 });
+      // The chain's Indexer has not read through the week's end yet: nothing of it is settled from part of its trades.
+      const early = await runApiJob("evm-rebates");
+      expect(early.status, early.error ?? "").toBe("succeeded");
+      expect(early.summary.chains[0]).toMatchObject({ settled: [] });
+      expect((early.summary.chains[0] as { waits: string[] }).waits.join(" ")).toMatch(/Indexer/);
+      await runIndexer();
+      // An address delegated to code with no payable receive refuses ether: its rebate waits, and the others are paid.
+      await clients().test.setCode({ address: refuser.address, bytecode: "0x60006000fd" });
       const evmBefore = await balanceOf(NATIVE, evmTrader.address);
       expect((await runApiJob("rebates")).status).toBe("succeeded");
       const evmRun = await runApiJob("evm-rebates");
       expect(evmRun.status, evmRun.error ?? "").toBe("succeeded");
+      expect((evmRun.summary.chains[0] as { waits: string[] }).waits.join(" ")).toContain(refuser.address);
 
       const rebates = await ledgerOf("kind=rebate");
       const solanaPaid = rebates.filter((r) => r.destination === solanaTrader.publicKey.toBase58());
       const evmPaid = rebates.filter((r) => r.destination === evmTrader.address);
       expect(solanaPaid.map((r) => r.chain)).toEqual(["solana"]);
+      expect(rebates.some((r) => r.destination === refuser.address)).toBe(false);
       expect(evmPaid).toHaveLength(1);
       expect(evmPaid[0]).toMatchObject({ chain: "robinhood", asset: { mint: NATIVE, decimals: 18 }, source: evm()!.serverKeys.keeper.address });
       // Paid on its own chain, in its native asset, by the Keeper: exactly what the Ledger says.
@@ -91,6 +104,25 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
       expect(again.summary.chains[0]).toMatchObject({ settled: [], paid: [] });
     });
   }, 300_000);
+
+  test("coins that never traded do not take the Tax Vault's list from a coin that did", async () => {
+    await onStack(own.env, async () => {
+      const maker = await evmWallet(100n);
+      for (let i = 0; i < 101; i++) await launchCoin(maker, { stoke: { taxBps: 300 } });
+      const live = await launchCoin(await evmWallet(), { stoke: { taxBps: 300 } });
+      await clients().test.increaseTime({ seconds: 21 });
+      await clients().test.mine({ blocks: 1 });
+      const trader = await evmWallet(10n);
+      await swapExactIn(trader, live, "buy", 10n ** 17n);
+      // A hundred launches take the Indexer more than one run's budget.
+      for (let i = 0; i < 12; i++) {
+        const read = (await runIndexer()) as { summary: { chains: { leftForLater: boolean }[] } };
+        if (!read.summary.chains[0]!.leftForLater) break;
+      }
+      const run = await runKeeper();
+      expect(run.support.map((x) => x.coin)).toContain(live.coin);
+    });
+  }, 600_000);
 
   test("a coin that reaches 15 Active Days is raised to the second tier once, and the next trade credits the higher share", async () => {
     await onStack(own.env, async () => {
