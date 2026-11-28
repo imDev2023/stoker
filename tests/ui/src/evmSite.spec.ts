@@ -11,7 +11,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { EvmContractsList, EvmOutsideTrading, EvmQuoteAsset, LaunchList, PlatformInfo } from "@launchpad/contract";
 import { expect, expectHydrated, expectNoHorizontalOverflow, SCHEME_COOKIE, stackEnv, test } from "./fixtures";
 import {
-  buyViaApi, CHAIN_NAME, clients, evmBalance, fundedEvmKey, hasEvm, installEvmWallet, launchEvmViaApi, listStock, runEvmIndexer, showPreviewChains, STOCK,
+  afterOpeningFee, buyViaApi, CHAIN_NAME, clients, evmBalance, fundedEvmKey, hasEvm, installEvmWallet, launchEvmViaApi, listStock, runEvmIndexer, showPreviewChains, STOCK,
   UNAUDITED, warpFork, type EvmCoin, type EvmKey,
 } from "./evm";
 import { connectEvmTestWallet } from "./evmWallet";
@@ -100,6 +100,8 @@ async function seed() {
   const stock = await launchOnce(creator, { name: "Juniper Stock", symbol: "JNPRS", quote: STOCK.address, firstBuy: 4n * 10n ** 16n });
   const native = await launchOnce(creator, { name: "Quarry Native", symbol: "QYNTV", firstBuy: 10n ** 15n });
   const trader = await fundedEvmKey({ eth: 10n });
+  // After the Opening Fee, whose rate is the second a buy lands in: the coin's price is then the same on every run.
+  await afterOpeningFee(native.launchedAt);
   await buyViaApi(trader, native.coin, 10n ** 16n);
   await runEvmIndexer();
   seeded = { stock, native, creator };
