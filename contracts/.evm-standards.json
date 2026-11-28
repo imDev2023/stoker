@@ -71,7 +71,7 @@
       "reason": "Not measured: forge coverage cannot instrument this workspace's via-IR build without compiling something other than what is deployed. In its place every slice removed each guard it added, in turn, and saw a named test fail (46 for #248, 33 for the Distributor, 21 for the Opening Fee and so on, each list in its PR), and #251 did the same for the whole-set campaign's invariants (contracts/README.md)."
     },
     "v-audit": {
-      "reason": "The owner decided against an independent audit on 2026-11-22 (ADR 0030); the decision is not reopened here. In its place stand this gate, the v4 hooks safety checklist's score (the hook 17 of 33, the Tax Vault 18, two hard stops met), the invariant campaigns, the fork tests, verified source and a rehearsal. None of them is an audit, and the site says the contracts are unaudited wherever money moves."
+      "reason": "The owner decided against an independent audit on 2026-11-22 (ADR 0030); the decision is not reopened here. In its place stand this gate, the v4 hooks safety checklist's score (the hook 18 of 33 and the Tax Vault 18, each the first rung of High, two hard stops met), the invariant campaigns, the fork tests, verified source and a rehearsal. None of them is an audit, and the site says the contracts are unaudited wherever money moves."
     },
     "v-bounty": {
       "reason": "There is no bug bounty and none is decided. The owner's to decide before value is at risk; issue #251 lists it."

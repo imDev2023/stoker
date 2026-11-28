@@ -53,11 +53,23 @@ step() {
   local flags=(--broadcast --slow --non-interactive)
   [ "$name" = report ] && flags=()
   echo "== $name"
-  CONFIG=$config DEPLOYMENT=$record forge script script/Rehearsal.s.sol --sig "$name()" --rpc-url "$rpc" --isolate \
-    "${flags[@]}" 2>&1 | /usr/bin/grep -E '^(  |== |Error|.*revert|.*StepNotReady|.*Unexpected)' | /usr/bin/grep -v -E '^\s*$' || true
-  [ "$name" = report ] && return 0
+  # Forge names a step's record by the step and the chain alone, so the last run's is still there, a fork's
+  # under the chain's own id: a step that stops and sends nothing must never be read as that one (the review
+  # of #285: a step run early logged the earlier run's transactions as its own and the script went on).
   local sent="broadcast/Rehearsal.s.sol/$chain_id/$name-latest.json"
-  [ -f "$sent" ] || { echo "the step $name sent nothing" >&2; return 1; }
+  rm -f "$sent"
+  local output status=0
+  output=$(CONFIG=$config DEPLOYMENT=$record forge script script/Rehearsal.s.sol --sig "$name()" --rpc-url "$rpc" \
+    --isolate "${flags[@]}" 2>&1) || status=$?
+  printf '%s\n' "$output" | /usr/bin/grep -E '^(  |== |Error|.*revert|.*StepNotReady|.*Unexpected)' | /usr/bin/grep -v -E '^\s*$' || true
+  if [ "$name" = report ]; then
+    [ "$status" = 0 ] || { echo "the report failed: the books are not whole, or the chain could not be read" >&2; return 1; }
+    return 0
+  fi
+  if [ ! -f "$sent" ]; then
+    echo "the step $name sent nothing" >&2; return 1
+  fi
+  # Whatever was sent is logged, a step that failed part way included: on a live chain it happened.
   jq -c --arg step "$name" '
     (.receipts | map({key: .transactionHash, value: .}) | from_entries) as $r
     | .transactions[] | ($r[.hash]) as $x
@@ -66,6 +78,10 @@ step() {
   if jq -e '[.receipts[] | select(.status != "0x1")] | length > 0' "$sent" >/dev/null; then
     echo "a transaction of the step $name failed on the chain" >&2; return 1
   fi
+  if jq -e '(.receipts | length) < (.transactions | length)' "$sent" >/dev/null; then
+    echo "the step $name sent $(jq '.transactions | length' "$sent") transactions and has $(jq '.receipts | length' "$sent") receipts" >&2; return 1
+  fi
+  [ "$status" = 0 ] || { echo "the step $name failed after sending: read forge's lines above" >&2; return 1; }
   echo "   $(jq '.transactions | length' "$sent") transactions"
 }
 

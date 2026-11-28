@@ -71,7 +71,7 @@ assemble() {
         settings: ($settings | del(.chain, .chainId, .name, .live, .rpcEnv, .rpc, .explorer, .poolManager, .admin, .rehearsal)),
         evmDeployment: {
           chain: $chain, factory: $p.contracts.factory, hook: $p.contracts.hook, registry: $p.contracts.registry,
-          keys: $p.contracts.keys, taxVault: $p.contracts.taxVault,
+          keys: $p.contracts.keys, taxVault: $p.contracts.taxVault, distributor: $p.contracts.distributor,
           fromBlock: ([$transactions[] | .block] | min)
         }
       }' > "$out"

@@ -85,7 +85,9 @@ What the check cannot assert, and how the owner checks it:
 
 - **The factory's runtime.**
   It cannot be redeployed for comparison (a second factory would make its hook elsewhere), so it rests on the explorer: `script/verify.sh robinhood` verifies all nine sources and asks the explorer for each one's status.
-  Robinhood Chain's explorer has refused forge's route before (a Cloudflare page, 2026-09-10); then the `blockscout-verify` skill's browser route is used, and the script's last lines must still say `verified` nine times.
+  Robinhood Chain's explorer has refused forge's route before (a Cloudflare page, 2026-09-10), and on 2026-11-28 it answered the status query itself with a challenge page (HTTP 403), so the script can neither submit there nor read the result.
+  It says so and stops at once in that case, and the `blockscout-verify` skill's browser route is used instead: it submits each of the nine sources and reads each one's `is_verified` in a browser, and those nine results are the record.
+  Where the explorer does answer, as the testnet's does, the script's last lines must say `verified` nine times.
 - **That the Admin's address is the hardware wallet's.**
   Only the device can say: read `keys.admin()` from the explorer and compare it with the device's screen.
 - **The Listings.**

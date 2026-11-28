@@ -6,6 +6,8 @@
 #   2. Slither with the standards' config, against the triaged set in slither.db.json: any finding that is
 #      not in it fails. An id there carries the finding's place in the source, so a change to `src` brings its
 #      findings back until they are read again (`script/gate.sh triage` after reading them).
+#      Each entry keeps Slither's own description: Slither compares a finding outside the set with every
+#      description here, and without the field a new finding ended the run in a KeyError instead of its name.
 #   3. The standards' pre-deployment gate (gate/check.py) with Robinhood Chain's profile, strict: every item
 #      passes, or is waived with its reason in .evm-standards.json; none is left unanswered.
 #
@@ -30,7 +32,7 @@ slither_args=(. --config-file "$standards/tooling/slither.config.json" --ignore-
 if [ "${1:-}" = triage ]; then
   # Every finding of this tree, as the set that has been read. Their classes and reasons are README.md's.
   FOUNDRY_PROFILE=gate slither "${slither_args[@]}" --triage-database /dev/null --json - --fail-none 2>/dev/null \
-    | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"].get("detectors",[]); json.dump([{"id":x["id"],"check":x["check"],"impact":x["impact"],"first_markdown_element":x.get("first_markdown_element","")} for x in sorted(r,key=lambda x:(x["check"],x["id"]))],open("slither.db.json","w"),indent=1); print(len(r),"findings written to slither.db.json")'
+    | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"].get("detectors",[]); json.dump([{"id":x["id"],"check":x["check"],"impact":x["impact"],"first_markdown_element":x.get("first_markdown_element",""),"description":x["description"]} for x in sorted(r,key=lambda x:(x["check"],x["id"]))],open("slither.db.json","w"),indent=1); print(len(r),"findings written to slither.db.json")'
   exit 0
 fi
 
