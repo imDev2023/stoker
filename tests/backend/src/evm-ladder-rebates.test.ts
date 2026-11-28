@@ -31,7 +31,8 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
   const clock = async () => Math.max(Date.now(), await solanaTime(), await evmTime());
 
   beforeAll(async () => {
-    own = await startStack({ activeDaySeconds: 10, rebateWeekSeconds: 30 });
+    // The Keeper reads one coin's Tax Vault books a run (#302), so the order and the filter of its list decide who is in it.
+    own = await startStack({ activeDaySeconds: 10, rebateWeekSeconds: 30, evmDeployment: { maxVaultCoins: 1 } });
   }, 600_000);
 
   afterAll(async () => {
@@ -107,24 +108,24 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
     });
   }, 300_000);
 
-  test("coins that never traded do not take the Tax Vault's list from a coin that did", async () => {
+  test("coins that never traded do not take the Tax Vault's list from a coin that did, and the latest to trade comes first", async () => {
     await onStack(own.env, async () => {
-      const maker = await evmWallet(100n);
-      for (let i = 0; i < 101; i++) await launchCoin(maker, { stoke: { taxBps: 300 } });
-      const live = await launchCoin(await evmWallet(), { stoke: { taxBps: 300 } });
+      // A list of one coin a run (`maxVaultCoins` on this stack): two coins that never trade, launched last, would fill it
+      // if it took them (Postgres sorts a null first on a descending order), and a coin that traded earlier would take it
+      // if the oldest came first.
+      const maker = await evmWallet(10n);
+      const [older, live] = [await launchCoin(maker, { stoke: { taxBps: 300 } }), await launchCoin(maker, { stoke: { taxBps: 300 } })];
+      for (let i = 0; i < 2; i++) await launchCoin(maker, { stoke: { taxBps: 300 } });
       await clients().test.increaseTime({ seconds: 21 });
       await clients().test.mine({ blocks: 1 });
       const trader = await evmWallet(10n);
+      await swapExactIn(trader, older, "buy", 10n ** 17n);
       await swapExactIn(trader, live, "buy", 10n ** 17n);
-      // A hundred launches take the Indexer more than one run's budget.
-      for (let i = 0; i < 12; i++) {
-        const read = (await runIndexer()) as { summary: { chains: { leftForLater: boolean }[] } };
-        if (!read.summary.chains[0]!.leftForLater) break;
-      }
+      await runIndexer();
       const run = await runKeeper();
-      expect(run.support.map((x) => x.coin)).toContain(live.coin);
+      expect(run.support.map((x) => x.coin)).toEqual([live.coin]);
     });
-  }, 600_000);
+  }, 120_000);
 
   test("a coin that reaches 15 Active Days is raised to the second tier once, and the next trade credits the higher share", async () => {
     await onStack(own.env, async () => {
