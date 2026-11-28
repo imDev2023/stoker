@@ -1,5 +1,5 @@
 {
-  "id": "fdbabdba-4b95-42a1-bfe1-e2a2f14988ea",
+  "id": "76b30106-5e31-427b-a62a-efe53e2390d0",
   "prevId": "f6a526bb-da2c-4bce-b0d1-3cdcf83cb0b2",
   "version": "7",
   "dialect": "postgresql",
@@ -1119,8 +1119,8 @@
       "checkConstraints": {},
       "isRLSEnabled": true
     },
-    "public.evm_outside_cursors": {
-      "name": "evm_outside_cursors",
+    "public.evm_job_transactions": {
+      "name": "evm_job_transactions",
       "schema": "",
       "columns": {
         "chain": {
@@ -1129,194 +1129,84 @@
           "primaryKey": false,
           "notNull": true
         },
-        "factory": {
-          "name": "factory",
+        "hash": {
+          "name": "hash",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "indexed_block": {
-          "name": "indexed_block",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "indexed_block_time": {
-          "name": "indexed_block_time",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checked_at": {
-          "name": "checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "evm_outside_cursors_chain_factory_pk": {
-          "name": "evm_outside_cursors_chain_factory_pk",
-          "columns": [
-            "chain",
-            "factory"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.evm_outside_pools": {
-      "name": "evm_outside_pools",
-      "schema": "",
-      "columns": {
-        "chain": {
-          "name": "chain",
+        "job": {
+          "name": "job",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "pool": {
-          "name": "pool",
+        "purpose": {
+          "name": "purpose",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "venue": {
-          "name": "venue",
+        "subject": {
+          "name": "subject",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "coin": {
-          "name": "coin",
+        "sender": {
+          "name": "sender",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "paired_with": {
-          "name": "paired_with",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "coin_is_currency0": {
-          "name": "coin_is_currency0",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_block": {
-          "name": "created_block",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_transaction": {
-          "name": "created_transaction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "evm_outside_pools_coin": {
-          "name": "evm_outside_pools_coin",
-          "columns": [
-            {
-              "expression": "chain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coin",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "evm_outside_pools_chain_pool_pk": {
-          "name": "evm_outside_pools_chain_pool_pk",
-          "columns": [
-            "chain",
-            "pool"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.evm_outside_trades": {
-      "name": "evm_outside_trades",
-      "schema": "",
-      "columns": {
-        "chain": {
-          "name": "chain",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pool": {
-          "name": "pool",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "coin": {
-          "name": "coin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "transaction": {
-          "name": "transaction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "log_index": {
-          "name": "log_index",
+        "nonce": {
+          "name": "nonce",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "raw": {
+          "name": "raw",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "block": {
           "name": "block",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "block_time": {
-          "name": "block_time",
+        "created_at": {
+          "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "now()"
         },
-        "coin_amount": {
-          "name": "coin_amount",
-          "type": "numeric(78, 0)",
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {
-        "evm_outside_trades_coin": {
-          "name": "evm_outside_trades_coin",
+        "evm_job_transactions_status_idx": {
+          "name": "evm_job_transactions_status_idx",
           "columns": [
             {
               "expression": "chain",
@@ -1325,13 +1215,7 @@
               "nulls": "last"
             },
             {
-              "expression": "coin",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "block_time",
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1345,12 +1229,78 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "evm_outside_trades_chain_transaction_log_index_pk": {
-          "name": "evm_outside_trades_chain_transaction_log_index_pk",
+        "evm_job_transactions_chain_hash_pk": {
+          "name": "evm_job_transactions_chain_hash_pk",
           "columns": [
             "chain",
-            "transaction",
-            "log_index"
+            "hash"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.evm_payment_refusals": {
+      "name": "evm_payment_refusals",
+      "schema": "",
+      "columns": {
+        "chain": {
+          "name": "chain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset": {
+          "name": "asset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refusals": {
+          "name": "refusals",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "last_at": {
+          "name": "last_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "next_at": {
+          "name": "next_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "evm_payment_refusals_chain_purpose_owner_asset_pk": {
+          "name": "evm_payment_refusals_chain_purpose_owner_asset_pk",
+          "columns": [
+            "chain",
+            "purpose",
+            "owner",
+            "asset"
           ]
         }
       },
@@ -1412,6 +1362,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "price_sol": {
+          "name": "price_sol",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "priced_at": {
+          "name": "priced_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "read_at": {
           "name": "read_at",
           "type": "timestamp with time zone",
@@ -1428,6 +1390,187 @@
           "columns": [
             "chain",
             "address"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.evm_rebate_weeks": {
+      "name": "evm_rebate_weeks",
+      "schema": "",
+      "columns": {
+        "chain": {
+          "name": "chain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "week_start": {
+          "name": "week_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "week_end": {
+          "name": "week_end",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cap_bps": {
+          "name": "cap_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "budget": {
+          "name": "budget",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fees": {
+          "name": "fees",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pot": {
+          "name": "pot",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_sol": {
+          "name": "price_sol",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "traders": {
+          "name": "traders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credited": {
+          "name": "credited",
+          "type": "numeric(78, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "evm_rebate_weeks_chain_week_start_pk": {
+          "name": "evm_rebate_weeks_chain_week_start_pk",
+          "columns": [
+            "chain",
+            "week_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.evm_rebates": {
+      "name": "evm_rebates",
+      "schema": "",
+      "columns": {
+        "chain": {
+          "name": "chain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "week_start": {
+          "name": "week_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wallet": {
+          "name": "wallet",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fees": {
+          "name": "fees",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(78, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'waiting'"
+        },
+        "transaction": {
+          "name": "transaction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_at": {
+          "name": "paid_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "evm_rebates_status_idx": {
+          "name": "evm_rebates_status_idx",
+          "columns": [
+            {
+              "expression": "chain",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "evm_rebates_chain_week_start_wallet_pk": {
+          "name": "evm_rebates_chain_week_start_wallet_pk",
+          "columns": [
+            "chain",
+            "week_start",
+            "wallet"
           ]
         }
       },
@@ -2569,6 +2712,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'wallet'"
+        },
+        "creator_destination": {
+          "name": "creator_destination",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "graduation_quote": {
+          "name": "graduation_quote",
+          "type": "numeric(78, 0)",
+          "primaryKey": false,
+          "notNull": false
         },
         "locked_amount": {
           "name": "locked_amount",
@@ -4162,6 +4317,12 @@
         "referrer": {
           "name": "referrer",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "creator_credit": {
+          "name": "creator_credit",
+          "type": "numeric(40, 0)",
           "primaryKey": false,
           "notNull": false
         },
