@@ -49,6 +49,13 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
     uint256[] internal _kinds;
     address[] internal _locks;
     uint128[] internal _seedAtLaunch;
+    /// What each Launch was made with, noted here at its launch and never read back from the hook: its tax
+    /// and its own second, from which the fees of every trade are worked out a second time.
+    uint256[] internal _taxBpsAtLaunch;
+    uint256[] internal _launchedAt;
+    /// A stranger's own remover: v4 keeps a position by its owner, so it can only name a position it does not
+    /// have, and the hook must refuse it by name all the same.
+    SeedRemover internal strangersRemover;
     mapping(PoolId => uint256) internal _indexPlusOne;
     mapping(address coin => uint256) internal _coinIndexPlusOne;
 
@@ -67,6 +74,7 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
         quote = IERC20(address(mockQuote));
         (creator, creatorKey) = makeAddrAndKey("creator");
         swapRouter = new PoolSwapTest(pm);
+        strangersRemover = new SeedRemover(pm);
 
         // The chain's own settings, with the two facts a local run cannot share: the PoolManager and the Admin.
         settings = _loadSettings("script/config/robinhood.json");
@@ -130,8 +138,12 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
     /// hundred calls seldom reaches a paid round or a raise, but from a market already under way. Made through
     /// the handler's own calls, so everything is in its books: buys inside five coins' opening seconds; a
     /// minute later a round trip in every pool; the holders' Destination's work and the holders' part passed
-    /// on, so two pots are filled; two coins with a Creator Lock bought past their Graduation Targets; and then
-    /// an hour, so their Graduation is recorded by the first call that swaps them or asks.
+    /// on, so two pots are filled; a round posted from half of each, an honest tree of all three holders and a
+    /// false root that owes its whole total to each of two; two coins with a Creator Lock bought past their
+    /// Graduation Targets; and then an hour, so their Graduation is recorded by the first call that swaps them
+    /// or asks. A run so meets two rounds inside their Round Delay, where the Guard may cancel them and a
+    /// claim is refused, and a day on, where one pays in full and the other stops at its total: before the
+    /// rounds were seeded, a run of 128 calls posted one or two and stopped a false root in 1 run of 33.
     ///
     /// `setUp` is one transaction, and the hook judges a pool's hold once per transaction, by its first swap.
     /// So the two coins lifted here are ones that have not swapped before the minute passes (no First Buy, no
@@ -149,6 +161,8 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
         handler.trade(1, 0, true, true, 5 ether, 4 + 16 * 50);
         handler.applyOwn(2);
         handler.passHoldersPart(2);
+        handler.postRound(2, false, false, 6, distributor.availableOf(coinOf(2), NATIVE) / 2, 1);
+        handler.postRound(2, true, false, 2, distributor.earningsAvailableOf(coinOf(2), NATIVE) / 2, 0);
         handler.lift(3, 0);
         handler.lift(6, 1);
         vm.warp(vm.getBlockTimestamp() + 1 hours);
@@ -208,6 +222,8 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
         _kinds.push(destinationKind);
         _locks.push(factory.creatorLockOf(key.toId()));
         _seedAtLaunch.push(_seedLiquidity(key));
+        _taxBpsAtLaunch.push(taxBps);
+        _launchedAt.push(vm.getBlockTimestamp());
         _indexPlusOne[key.toId()] = k + 1;
         _coinIndexPlusOne[coin] = k + 1;
     }
@@ -328,6 +344,111 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
 
     function balanceIn(Currency asset, address who) public view returns (uint256) {
         return _balance(asset, who);
+    }
+
+    /// The address a pool's Creator Credits are booked to, as the campaign launched it: the Creator's wallet,
+    /// or the Destination of its kind.
+    function creditOwnerOf(uint256 k) external view returns (address) {
+        return _kinds[k] == WALLET ? creator : address(destinationAt(_kinds[k]));
+    }
+
+    /// The Creator's share of the Platform Fee on a Creator Tier, from the chain's settings file.
+    function shareOfTier(uint8 tier) external view returns (uint256) {
+        return tier == 1 ? settings.creatorShareBps : tier == 2 ? settings.secondTierShareBps : settings.topTierShareBps;
+    }
+
+    /// What the PoolManager holds as claims for the hook (every Credit) and for the Tax Vault (every tax and
+    /// Opening Fee not yet spent), in one asset: the PoolManager's books, not ours.
+    function hookClaims(Currency asset) external view returns (uint256) {
+        return pm.balanceOf(address(hook), asset.toId());
+    }
+
+    function vaultClaims(Currency asset) external view returns (uint256) {
+        return pm.balanceOf(address(taxVault), asset.toId());
+    }
+
+    function topUp(address who) external {
+        _top(who);
+    }
+
+    /// A Listing's figures, as the fixture lists every asset.
+    function listingFigures() external pure returns (int24 startTick, uint16 multiple, uint16 capBps) {
+        return (START_TICK, GRADUATION_MULTIPLE, REFERRER_FEE_CAP_BPS);
+    }
+
+    /// The four fees of one trade by the rule, kept here as a second, plain copy (ADR 0026 and 0027;
+    /// `contracts/README.md`): from the chain's settings file, the tax and the second the Launch was made
+    /// with as this fixture noted them, the clock, and the Quote Asset's side of the trade, `base`, which the
+    /// caller measures from outside. A known gross (an exact-in buy's payment, an exact-in sell's payout from
+    /// the pool) pays each rate of it, rounded up; a known net (what an exact-out buy sends the pool, what an
+    /// exact-out sell delivers) pays each rate of net plus every fee. A buy inside the Launch's opening seconds
+    /// pays the Opening Fee, and a Referrer Fee only in the room the schedule leaves.
+    function feesByTheRule(uint256 k, bool buy, bool grossKnown, uint256 base, uint256 referrerBps)
+        external
+        view
+        returns (uint256 fee, uint256 referrerFee, uint256 tax, uint256 opening)
+    {
+        uint256 feeBps = settings.platformFeeBps;
+        uint256 taxBps = _taxBpsAtLaunch[k];
+        uint256 openingBps = buy ? _openingRateNow(k, feeBps + taxBps) : 0;
+        if (openingBps != 0) {
+            uint256 room = settings.openingFeeStartBps - feeBps - taxBps - openingBps;
+            if (referrerBps > room) referrerBps = room;
+        }
+        uint256 standingBps = feeBps + taxBps + openingBps;
+        if (grossKnown) {
+            fee = _rateOfGross(base, feeBps);
+            tax = _rateOfGross(base, taxBps);
+            if (openingBps == 0) return (fee, _rateOfGross(base, referrerBps), tax, 0);
+            uint256 standing = _rateOfGross(base, standingBps);
+            opening = standing > fee + tax ? standing - fee - tax : 0;
+            referrerFee = _rateOfGross(base, standingBps + referrerBps) - standing;
+        } else {
+            uint256 totalBps = standingBps + referrerBps;
+            fee = _rateOfNet(base, feeBps, totalBps);
+            tax = _rateOfNet(base, taxBps, totalBps);
+            if (openingBps == 0) return (fee, _rateOfNet(base, referrerBps, totalBps), tax, 0);
+            uint256 standing = _rateOfNet(base, standingBps, totalBps);
+            opening = standing > fee + tax ? standing - fee - tax : 0;
+            referrerFee = _rateOfNet(base, totalBps, totalBps) - standing;
+        }
+    }
+
+    /// The Opening Fee's rate at this second for a buy whose Platform Fee and tax are `standingBps`: the part
+    /// of the start figure above them, falling in a straight line to nothing, rounded up to the basis point.
+    function _openingRateNow(uint256 k, uint256 standingBps) internal view returns (uint256) {
+        uint256 elapsed = vm.getBlockTimestamp() - _launchedAt[k];
+        uint256 duration = settings.openingFeeDuration;
+        if (elapsed >= duration || settings.openingFeeStartBps <= standingBps) return 0;
+        return ((settings.openingFeeStartBps - standingBps) * (duration - elapsed) + duration - 1) / duration;
+    }
+
+    /// What only ever grows, in a fixed order: each coin's Creator Tier, its record of Graduation, its book of
+    /// Creator Credits, its tax and its Opening Fees, and the number of rounds. A coin not yet launched reads 0.
+    /// The handler keeps the last reading and compares after every call (`WholeSetHandler._watch`): a test
+    /// contract cannot, since Foundry does not keep what an invariant function writes.
+    function seriesNow() public view returns (uint256[] memory series) {
+        series = new uint256[](MAX_POOLS * 5 + 1);
+        for (uint256 k; k < _keys.length; k++) {
+            PoolId id = _keys[k].toId();
+            series[k * 5] = hook.creatorTierOf(id);
+            series[k * 5 + 1] = hook.graduationOf(id).graduatedAt;
+            series[k * 5 + 2] = hook.creatorCreditedOf(id);
+            series[k * 5 + 3] = hook.taxBooked(id);
+            series[k * 5 + 4] = hook.openingFeeBooked(id);
+        }
+        series[MAX_POOLS * 5] = distributor.roundCount();
+    }
+
+    function seriesName(uint256 i) public pure returns (string memory) {
+        if (i == MAX_POOLS * 5) return "the rounds posted";
+        return [
+            "a coin's Creator Tier",
+            "a coin's Graduation",
+            "a coin's book of Creator Credits",
+            "a coin's tax booked",
+            "a coin's Opening Fees booked"
+        ][i % 5];
     }
 
     function atOrAboveTarget(uint256 k) public view returns (bool) {
@@ -469,19 +590,40 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
         hook.payout{gas: 2_000_000}(asset, _owners);
     }
 
+    /// What an attempt to remove liquidity came to.
+    uint8 internal constant REFUSED_BY_THE_HOOK = 0;
+    uint8 internal constant WENT_THROUGH = 1;
+    uint8 internal constant STOPPED_OTHERWISE = 2;
+
     /// Code that tries to remove liquidity, put at the address that owns the position (the factory for a Seed
     /// Position, the Tax Vault for Support Liquidity), since v4 lets only a position's owner lower it. The
-    /// owner's own code is put back afterwards, whatever happened. Only the hook's refusal stops it.
+    /// owner's own code is put back afterwards, whatever happened. The code takes what a removal returns, so
+    /// only the hook's refusal stops it, and the refusal is read by its name: any other revert is not it.
     function removeAs(address positionOwner, uint256 k, int24 lower, int24 upper, uint256 liquidity)
         external
-        returns (bool removed)
+        returns (uint8 outcome)
     {
         bytes memory own = positionOwner.code;
         vm.etch(positionOwner, address(new SeedRemover(pm)).code);
-        try SeedRemover(positionOwner).remove(_keys[k], lower, upper, SafeCast.toInt256(liquidity)) {
-            removed = true;
-        } catch {}
+        outcome = _tryRemoval(SeedRemover(positionOwner), k, lower, upper, liquidity);
         vm.etch(positionOwner, own);
+    }
+
+    /// The same range named by a stranger's own code. The hook refuses every removal before v4 looks at whose
+    /// position it is, so this too must be refused by name.
+    function removeAsStranger(uint256 k, int24 lower, int24 upper, uint256 liquidity) external returns (uint8) {
+        return _tryRemoval(strangersRemover, k, lower, upper, liquidity);
+    }
+
+    function _tryRemoval(SeedRemover remover, uint256 k, int24 lower, int24 upper, uint256 liquidity)
+        internal
+        returns (uint8)
+    {
+        try remover.remove(_keys[k], lower, upper, SafeCast.toInt256(liquidity)) {
+            return WENT_THROUGH;
+        } catch (bytes memory reason) {
+            return keccak256(reason) == keccak256(_removalRefused()) ? REFUSED_BY_THE_HOOK : STOPPED_OTHERWISE;
+        }
     }
 
     function seedRangeOf(uint256 k) external view returns (int24 lower, int24 upper) {
@@ -500,33 +642,51 @@ abstract contract WholeSetFixture is DestinationHelpers, DeploymentChecks {
                 h = keccak256(abi.encode(h, hook.creditOf(_owners[i], assets[a]), _balance(assets[a], _owners[i])));
             }
         }
+        // A pool's part is hashed in three small steps, each in a function of its own: one `abi.encode` of all
+        // of it is a variable too deep in the stack for the compiler's IR pipeline.
         for (uint256 k; k < _keys.length; k++) {
-            PoolId id = _keys[k].toId();
             address coin = coinOf(k);
-            Currency asset = quoteOf(k);
-            h = keccak256(
-                abi.encode(
-                    h,
-                    seedNow(k),
-                    abi.encode(hook.termsOf(id)),
-                    hook.graduationOf(id).graduatedAt,
-                    hook.creatorCreditedOf(id),
-                    hook.taxBooked(id),
-                    abi.encode(taxVault.booksOf(id))
-                )
-            );
-            h = keccak256(
-                abi.encode(
-                    h,
-                    distributor.potOf(coin, asset),
-                    distributor.earningsPotOf(coin, asset),
-                    distributor.potOf(coin, Currency.wrap(coin)),
-                    IERC20(coin).balanceOf(creator)
-                )
-            );
+            h = _hooksPart(h, k);
+            h = _vaultsPart(h, k);
+            h = _distributorsPart(h, coin, quoteOf(k));
             if (_locks[k] != address(0)) {
                 h = keccak256(abi.encode(h, IERC20(coin).balanceOf(_locks[k]), StokerCreatorLock(_locks[k]).claimed()));
             }
         }
+    }
+
+    /// A pool's Seed Position, its Launch's terms and its record of Graduation.
+    function _hooksPart(bytes32 h, uint256 k) internal view returns (bytes32) {
+        PoolId id = _keys[k].toId();
+        return keccak256(abi.encode(h, seedNow(k), abi.encode(hook.termsOf(id)), hook.graduationOf(id).graduatedAt));
+    }
+
+    /// What a pool's swaps have booked, and the Tax Vault's books of it.
+    function _vaultsPart(bytes32 h, uint256 k) internal view returns (bytes32) {
+        PoolId id = _keys[k].toId();
+        return keccak256(
+            abi.encode(
+                h,
+                hook.creatorCreditedOf(id),
+                hook.taxBooked(id),
+                hook.openingFeeBooked(id),
+                abi.encode(taxVault.booksOf(id))
+            )
+        );
+    }
+
+    /// A coin's four pots in the Distributor, and what its Creator holds of the coin.
+    function _distributorsPart(bytes32 h, address coin, Currency asset) internal view returns (bytes32) {
+        Currency inCoin = Currency.wrap(coin);
+        return keccak256(
+            abi.encode(
+                h,
+                distributor.potOf(coin, asset),
+                distributor.earningsPotOf(coin, asset),
+                distributor.potOf(coin, inCoin),
+                distributor.earningsPotOf(coin, inCoin),
+                IERC20(coin).balanceOf(creator)
+            )
+        );
     }
 }

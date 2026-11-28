@@ -4,9 +4,9 @@ pragma solidity 0.8.26;
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {ConservationProperties} from "evm-security-standards/properties/Conservation.sol";
 import {SolvencyProperties} from "evm-security-standards/properties/Solvency.sol";
-import {MonotonicityProperties} from "evm-security-standards/properties/Monotonicity.sol";
 import {AccessControlProperties} from "evm-security-standards/properties/AccessControl.sol";
 import {RoundingDirectionProperties} from "evm-security-standards/properties/RoundingDirection.sol";
 
@@ -29,9 +29,12 @@ import {StokerFactory} from "../../src/StokerFactory.sol";
 /// 4. the Credits of a fee sum to the fee;
 /// 5. no key of ours moves a Credit, a Creator Lock or a Seed Position.
 ///
-/// Beside them, three of the security standards' properties, bound to the set: conservation (every ledger a
-/// contract of ours keeps is backed), solvency (every Credit and every posted round could be paid at once) and
-/// monotonicity (what only grows never shrinks).
+/// Beside them, two of the security standards' properties, bound to the set: conservation (every ledger a
+/// contract of ours keeps is backed) and solvency (every Credit and every posted round could be paid at once);
+/// and monotonicity (what only grows never shrinks), which is the standards' property with its series kept in
+/// the handler: their own mixin keeps it in this contract, written inside the invariant function, and Foundry
+/// does not keep what an invariant function writes, so inherited here it compared nothing in a campaign (the
+/// review of PR #285).
 ///
 /// A run here is long rather than many: Graduation, a raise, a lock's claim and a paid round each come at the
 /// end of a sequence, and every call is followed by every invariant, each a pass over the whole set.
@@ -39,14 +42,17 @@ import {StokerFactory} from "../../src/StokerFactory.sol";
 /// forge-config: default.invariant.depth = 128
 /// forge-config: ci.invariant.runs = 64
 /// forge-config: ci.invariant.depth = 256
-contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, SolvencyProperties, MonotonicityProperties {
+contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, SolvencyProperties {
     // ------------------------------------------------ 1. liquidity never leaves
 
     /// Every Seed Position holds exactly the liquidity its launch placed, every Support Liquidity position
     /// exactly what the Tax Vault reported adding, and no removal went through, tried by code at the factory's
-    /// and the vault's own addresses, the only ones v4 would let lower them.
+    /// and the vault's own addresses, the only ones v4 would let lower them, and by a stranger's. The code
+    /// takes what a removal returns, so it can remove, and each attempt was refused by the hook by name: a
+    /// removal stopped by anything else is counted against this too.
     function invariant_liquidityNeverLeaves() public view {
         assertEq(handler.liquidityRemoved(), 0, "a removal went through");
+        assertEq(handler.removalsNotRefusedByName(), 0, "a removal was stopped by other than the hook's refusal");
         for (uint256 k; k < _keys.length; k++) {
             assertEq(seedNow(k), _seedAtLaunch[k], "a Seed Position is not what its launch placed");
         }
@@ -65,6 +71,7 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
     /// the target with none leaving it under since, and what was recorded never changed.
     function invariant_aCreatorTierNeverFalls() public view {
         assertEq(handler.tierLowered(), 0, "a tier fell, or a raise did not raise");
+        assertEq(handler.tierMovedWithoutARaise(), 0, "a tier is not the one the campaign's last raise left");
         assertEq(handler.wrongRaiser(), 0, "a raise by the wrong caller, or of a coin that had not graduated");
         assertEq(handler.graduatedWrongly(), 0, "Graduation was recorded off its hour");
         assertEq(handler.graduationMoved(), 0, "a recorded Graduation changed");
@@ -91,8 +98,16 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
     /// exactly what reached it less what its own rounds paid, so no round was paid from another coin's pot or
     /// from the coin's other pot; what a pot's live roots owe is never more than it holds; no round paid past
     /// its total; and no root was taken that owed more than its own pot held.
+    ///
+    /// Every claim the campaign sent did what its round's own book said, the claims that must not pay among
+    /// them: one inside the Round Delay, on a cancelled round, or past a false root's total was refused by its
+    /// name; one paid already was passed over and paid nothing; every other paid its holder exactly its leaf.
+    /// The Distributor's own record of each round agrees with the campaign's: what it paid, whom, and whether
+    /// the Guard cancelled it. Nobody but the round key of the moment posted a root.
     function invariant_aRoundNeverPaysMoreThanItsCoinsPot() public view {
         assertEq(handler.potMixups(), 0, "a root or a claim reached past its own pot");
+        assertEq(handler.roundMisbehaved(), 0, "a claim or a cancel did other than its round's book says");
+        assertEq(handler.wrongPoster(), 0, "a root posted by other than the round key of the moment");
         for (uint256 k; k < _keys.length; k++) {
             address coin = coinOf(k);
             Currency[2] memory assets = [quoteOf(k), Currency.wrap(coin)];
@@ -108,9 +123,19 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
             }
         }
         uint256 rounds = distributor.roundCount();
+        assertEq(rounds, handler.roundCount(), "every root there is was posted by the campaign's round key");
+        address[3] memory holders = handler.holderList();
         for (uint256 n = 1; n <= rounds; n++) {
             Distributor.Round memory r = distributor.roundOf(n);
+            (uint256 total, uint256 paidSum, bool cancelled, bool[3] memory paidTo) = handler.roundBook(n - 1);
             assertLe(r.paid, r.total, "a round paid past its total");
+            assertEq(r.total, total, "a round's total is what it was posted with");
+            assertEq(r.paid, paidSum, "a round paid what its holders received");
+            assertEq(r.cancelled, cancelled, "a round is cancelled when the Guard cancelled it in time, and only then");
+            if (cancelled) assertEq(r.paid, 0, "a cancelled round paid");
+            for (uint256 h; h < 3; h++) {
+                assertEq(distributor.isClaimed(n, holders[h]), paidTo[h], "a holder is paid once for a round");
+            }
         }
     }
 
@@ -260,20 +285,19 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         return pm.balanceOf(address(hook), NATIVE.toId()) + _pots(NATIVE);
     }
 
-    /// What only ever grows: each coin's Creator Tier, its record of Graduation, its book of Creator Credits,
-    /// its tax and its Opening Fees, and the number of rounds. A fixed length, a coin not yet launched reading 0.
-    function monotonicSeries() public view override returns (Series[] memory series) {
-        series = new Series[](MAX_POOLS * 5 + 1);
-        for (uint256 k; k < MAX_POOLS; k++) {
-            bool launched = k < _keys.length;
-            PoolId id = launched ? _keys[k].toId() : PoolId.wrap(bytes32(0));
-            series[k * 5] = Series("a coin's Creator Tier", launched ? hook.creatorTierOf(id) : 0);
-            series[k * 5 + 1] = Series("a coin's Graduation", launched ? hook.graduationOf(id).graduatedAt : 0);
-            series[k * 5 + 2] = Series("a coin's book of Creator Credits", launched ? hook.creatorCreditedOf(id) : 0);
-            series[k * 5 + 3] = Series("a coin's tax booked", launched ? hook.taxBooked(id) : 0);
-            series[k * 5 + 4] = Series("a coin's Opening Fees booked", launched ? hook.openingFeeBooked(id) : 0);
+    /// What only ever grows never shrank: each coin's Creator Tier, its record of Graduation, its book of
+    /// Creator Credits, its tax and its Opening Fees, and the number of rounds (`WholeSetFixture.seriesNow`).
+    /// The handler reads them after every call it makes and holds them against the reading before, in its own
+    /// storage, which a campaign keeps; this function only reads what it found, and that nothing stands under
+    /// its last reading now.
+    function invariant_monotonicity() public view {
+        assertEq(
+            handler.seriesShrank(), 0, string.concat("what only grows shrank: ", seriesName(handler.seriesShrankAt()))
+        );
+        uint256[] memory nowIs = seriesNow();
+        for (uint256 i; i < nowIs.length; i++) {
+            assertGe(nowIs[i], handler.seriesSeen(i), seriesName(i));
         }
-        series[MAX_POOLS * 5] = Series("the rounds posted", distributor.roundCount());
     }
 
     // ------------------------------------------------ the handler, driven by hand
@@ -297,6 +321,8 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         assertGt(hook.openingFeeBooked(idOf(0)), 0, "an Opening Fee from a buy in a Launch's first seconds");
         assertGt(distributor.potOf(coinOf(2), NATIVE), 0, "the Reward Launch's pot");
         assertGt(distributor.earningsPotOf(coinOf(2), NATIVE), 0, "and its earnings pot");
+        assertEq(handler.roundsPosted(), 2, "a round from half of each pot");
+        assertEq(handler.falseRootsPosted(), 1, "the second of them a false root");
         assertEq(handler.graduatedCount(), 0, "the two lifted coins' Graduation waits for a call to record it");
 
         uint256 swaps = handler.swaps();
@@ -343,27 +369,76 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         assertEq(handler.partsPassed(), 3);
         assertEq(handler.graduatedCount(), 1, "the burn's buy recorded a lifted coin's Graduation, an hour held");
 
-        handler.postRound(2, false, false, 0, type(uint256).max);
-        handler.postRound(2, true, false, 1, type(uint256).max);
-        handler.postRound(3, false, true, 2, type(uint256).max);
+        // Rounds. The seeded market's two, an honest tree of three holders and a false root of two, were posted
+        // more than a day ago and may pay. Somebody else's roots first, while the pots hold more: the Guard's,
+        // refused.
+        handler.postRound(2, false, false, 6, type(uint256).max, 29);
+        // And a stranger's: the Guard is refused twice over, as the Guard and as not the round key, so a
+        // stranger's attempt is the one that shows the second refusal alone.
+        handler.postRound(2, false, false, 6, type(uint256).max, 125);
+        assertEq(handler.roundsPosted(), 2, "only the round key posts");
+        assertEq(handler.wrongPoster(), 0);
+        // Then the round key's: the rest of the Reward Launch's tax to all three holders, the rest of its
+        // earnings to two, and the other Reward Launch's tax in the coin to one.
+        handler.postRound(2, false, false, 6, type(uint256).max, 1);
+        handler.postRound(2, true, false, 2, type(uint256).max, 1);
+        handler.postRound(3, false, true, 3, type(uint256).max, 1);
         handler.postBeyondThePot(2, false);
         handler.postBeyondThePot(2, true);
-        assertEq(handler.roundsPosted(), 3);
-        handler.cancel(0, 3);
-        assertEq(handler.roundsCancelled(), 0, "only the Guard cancels");
-        handler.cancel(0, 0);
+        assertEq(handler.roundsPosted(), 5);
+        handler.cancel(2, 3, 1);
+        handler.cancel(2, 7, 0);
+        assertEq(handler.roundsCancelled(), 0, "only the Guard cancels, one round or a range");
+        handler.cancel(2, 0, 1);
         assertEq(handler.roundsCancelled(), 1);
-        handler.postRound(2, false, false, 0, type(uint256).max);
-        assertEq(handler.roundsPosted(), 4, "the cancelled round's pot was free for a root posted again");
-        handler.claim(1, false);
-        assertEq(handler.roundsPaid(), 0, "nothing pays inside the Round Delay");
-        handler.claim(1, true);
-        handler.claim(2, false);
-        handler.claim(3, false);
-        handler.claim(0, false);
-        assertEq(handler.roundsPaid(), 3, "the cancelled round never pays");
-        assertEq(handler.earningsRoundsPaid(), 1);
+        handler.postRound(2, false, false, 0, type(uint256).max, 1);
+        assertEq(handler.roundsPosted(), 6, "the cancelled round's pot was free for a root posted again");
+        // The Guard's range cancel: over the two seeded rounds, whose delay has run, it cancels nothing; over
+        // a range that reaches past the last round, it cancels the sixth, the one round in it.
+        handler.cancel(0, 0, 3);
+        assertEq(handler.roundsCancelled(), 1, "a range of rounds past their delay");
+        handler.cancel(5, 0, 3);
+        assertEq(handler.roundsCancelled(), 2);
+        assertEq(handler.rangeCancels(), 2);
+
+        // Claims that must not pay, each sent and each refused by its name.
+        handler.claim(3, false, 0);
+        assertEq(handler.claimsRefusedInDelay(), 1);
+        assertEq(handler.claimsPaid(), 0, "nothing pays inside the Round Delay");
+        handler.claim(2, false, 0);
+        assertEq(handler.claimsRefusedCancelled(), 1, "a cancelled round, inside its delay");
+        handler.claim(1, false, 0);
+        assertEq(handler.claimsStoppedAtTotal(), 1, "both leaves of the false root in one call");
+        handler.claim(1, false, 2);
+        assertEq(handler.claimsPaid(), 1, "the false root pays one holder its total");
+        handler.claim(1, false, 6);
+        assertEq(handler.claimsStoppedAtTotal(), 2, "and its other holder nothing: it has paid its total");
+        handler.claim(2, true, 0);
+        assertEq(handler.claimsRefusedCancelled(), 2, "the cancelled round again, after its delay");
+        // One holder's two rounds in one call, an earnings round and a Reward Round: one payment, two pots.
+        handler.claim(3, false, 3);
+        assertEq(handler.claimsPaid(), 3);
+        assertEq(handler.roundsPaid(), 3);
+        assertEq(handler.earningsRoundsPaid(), 2);
+        // A call that names a paid claim, twice, beside two that are owed: the first two are passed over.
+        handler.claim(0, false, 1);
+        assertEq(handler.claimsPaid(), 5);
+        assertEq(handler.claimsPassedOver(), 2);
+        handler.claim(4, false, 1);
         assertEq(handler.coinRoundsPaid(), 1);
+        assertEq(handler.claimsPaid(), 6);
+        assertEq(handler.claimsPassedOver(), 3, "a claim twice in one call is paid once");
+        handler.claim(3, false, 0);
+        assertEq(handler.claimsPaid(), 7);
+        handler.claim(3, false, 0);
+        assertEq(handler.claimsPaid(), 7, "a round paid in full pays nothing more");
+        assertEq(handler.claimsPassedOver(), 6);
+        handler.claim(5, false, 2);
+        assertEq(handler.claimsRefusedCancelled(), 3, "the round the range cancelled");
+        assertEq(handler.roundsPaid(), 4, "the cancelled rounds never paid");
+        assertEq(handler.batchesOfSeveral(), 5);
+        handler.cancel(3, 0, 1);
+        assertEq(handler.roundsCancelled(), 2, "no cancel after the Round Delay");
 
         handler.recordGraduation(6, false);
         assertEq(handler.graduations(), 1, "the other lifted coin, by the call anyone can make");
@@ -402,10 +477,12 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         handler.adminWritesTheRegistry(0, 0, 3);
         handler.adminWritesTheRegistry(1, 1, -2);
         handler.adminWritesTheRegistry(3, 0, 0);
-        assertEq(handler.adminWrites(), 3);
-        handler.adminRotatesAKey(0, 0, false);
-        handler.adminRotatesAKey(1, 1, true);
-        assertEq(handler.keyRotations(), 2);
+        handler.adminWritesTheRegistry(4, 0, 0);
+        assertEq(handler.adminWrites(), 4);
+        assertEq(handler.listings(), 1, "a new Listing");
+        handler.adminRotatesAKey(0, 0, 0);
+        handler.adminRotatesAKey(1, 1, 3);
+        assertEq(handler.keyRotations(), 2, "a key replaced by its two steps, and one revoked and replaced at once");
         handler.adminHandsOver();
         assertEq(handler.adminHandovers(), 1);
         assertEq(keys.admin(), adminTwo);
@@ -415,15 +492,52 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         assertEq(handler.raises(), 3, "the ladder key of the moment raises");
         handler.trade(2, 1, true, true, 1 ether, 1);
         handler.passHoldersPart(2);
-        handler.postRound(2, false, false, 0, type(uint256).max);
-        assertEq(handler.roundsPosted(), 5, "the round key of the moment posts");
+        handler.postRound(2, false, false, 0, type(uint256).max, 1);
+        assertEq(handler.roundsPosted(), 7, "the round key of the moment posts");
 
+        // A role left vacant: the Admin revokes the ladder key and appoints nobody. The revoked key is refused
+        // its raise, the Admin and the round key go on, and each of their calls moves nothing no key may move.
+        uint256 raised = handler.raises();
+        handler.adminRotatesAKey(1, 2, 4);
+        assertEq(handler.revokes(), 1);
+        assertEq(keys.holderOf(StokerKeys.Role.LadderKey), address(0), "nobody holds the ladder key");
+        handler.raise(4, 3, 0);
+        assertEq(handler.raises(), raised, "the revoked key raises nothing");
+        handler.adminWritesTheRegistry(4, 0, 0);
+        handler.trade(2, 1, true, true, 1 ether, 1);
+        handler.passHoldersPart(2);
+        handler.postRound(2, false, false, 1, type(uint256).max, 1);
+        assertEq(handler.roundsPosted(), 8);
+        handler.cancel(7, 0, 0);
+        assertEq(handler.roundsCancelled(), 3);
+        assertEq(handler.callsWhileVacant(), 5, "the revoke, the refused raise, a Listing, a root and its cancel");
+        // The next call fills the vacant role, though it names the round key and asks for another revoke.
+        handler.adminRotatesAKey(0, 2, 4);
+        assertEq(handler.keyRotations(), 3, "the vacant role filled");
+        assertEq(handler.revokes(), 1);
+        assertTrue(keys.holderOf(StokerKeys.Role.LadderKey) != address(0), "somebody holds the ladder key again");
+        handler.raise(4, 3, 0);
+        assertEq(handler.raises(), raised + 1, "the new ladder key raises");
+        // An asset coins are paired with is delisted: its coins trade on, and nothing of theirs moved.
+        handler.adminWritesTheRegistry(3, 1, 0);
+        assertEq(handler.pairedDelists(), 1);
+        assertFalse(registry.listingOf(address(0)).listed, "no new Launch against the native asset");
+        uint256 traded = handler.swaps();
+        handler.trade(2, 1, true, true, 1 ether, 1);
+        assertEq(handler.swaps(), traded + 1, "a coin paired with the delisted asset trades on");
+
+        // Removals: by code at the owner's own address and by a stranger's, a part, the whole and a poke.
         handler.removeSeed(0, 1);
         handler.removeSeed(2, 0);
+        handler.removeSeed(1, type(uint256).max);
         handler.removeSupport(0, 1);
         handler.removeSupport(1, 0);
-        assertEq(handler.removalsTried(), 4);
+        assertEq(handler.removalsTried(), 5);
+        assertEq(handler.strangersRemovals(), 5);
         assertEq(handler.liquidityRemoved(), 0);
+        assertEq(handler.removalsNotRefusedByName(), 0, "each was refused by the hook, by name");
+        assertEq(handler.feeChecks(), handler.swaps(), "every trade's Credits were read per owner");
+        assertGt(handler.watches(), 100, "what only grows was read after every call");
 
         invariant_liquidityNeverLeaves();
         invariant_aCreatorTierNeverFalls();
@@ -435,6 +549,57 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
         invariant_monotonicity();
         handler.trade(5, 2, true, true, 1 ether, 1);
         invariant_monotonicity();
+    }
+
+    /// The remover can remove, and the campaign would see it: with the hook's refusal taken away (its callback
+    /// answered for it, as a hook that let removals through would answer), code at the factory's own address
+    /// removes part of a Seed Position and takes what it returns, the count of removals that went through
+    /// rises and the first invariant fails. A stranger's attempt on the same range then stops at v4's own
+    /// check, not at the hook's name, and is counted for that. Until the review of PR #285 the remover could
+    /// not settle a removal, so any removal looked refused whatever the hook did.
+    function test_wholeSet_theRemoverRemoves_andTheCampaignSeesIt() public {
+        handler.removeSeed(0, 1);
+        assertEq(handler.liquidityRemoved(), 0);
+        assertEq(handler.removalsNotRefusedByName(), 0);
+        uint128 before = seedNow(0);
+        vm.mockCall(
+            address(hook),
+            abi.encodeWithSelector(IHooks.beforeRemoveLiquidity.selector),
+            abi.encode(IHooks.beforeRemoveLiquidity.selector)
+        );
+        handler.removeSeed(0, 1);
+        vm.clearMockedCalls();
+        assertEq(handler.liquidityRemoved(), 1, "the owner's code removed");
+        assertEq(seedNow(0), before - 1, "and the Seed Position is a unit of liquidity short");
+        assertEq(handler.removalsNotRefusedByName(), 1, "the stranger was stopped by v4, not by the hook's name");
+        vm.expectRevert();
+        this.invariant_liquidityNeverLeaves();
+    }
+
+    /// The monotonic series' detector is live: a count that fell between two calls of the handler is seen. The
+    /// Distributor's number of rounds is lowered in its storage, as no call of the contract can lower it.
+    function test_wholeSet_theSeriesCheckSeesAFall() public {
+        handler.postRound(2, false, false, 0, type(uint256).max, 1);
+        uint256 count = distributor.roundCount();
+        assertEq(count, 3, "the seeded market's two rounds and this one");
+        invariant_monotonicity();
+        // The only slot of the Distributor that holds the count: every other is a mapping's, empty at its own slot.
+        bool lowered;
+        for (uint256 slot; slot < 8 && !lowered; slot++) {
+            if (uint256(vm.load(address(distributor), bytes32(slot))) == count) {
+                vm.store(address(distributor), bytes32(slot), bytes32(count - 1));
+                lowered = true;
+            }
+        }
+        assertTrue(lowered, "the Distributor's count of rounds was found in its storage");
+        assertEq(distributor.roundCount(), count - 1);
+        vm.expectRevert();
+        this.invariant_monotonicity();
+        handler.wait(1);
+        assertEq(handler.seriesShrank(), 1, "the handler saw the count fall");
+        assertEq(seriesName(handler.seriesShrankAt()), "the rounds posted");
+        vm.expectRevert();
+        this.invariant_monotonicity();
     }
 
     /// The fifth invariant's detector is live: a Credit rewritten in the hook's storage inside the window of a
@@ -472,9 +637,10 @@ contract WholeSetProbesInvariantTest is WholeSetFixture, AccessControlProperties
     /// stranger, and the holders of the other roles, read at the moment since the campaign rotates them.
     function privilegedCalls() public view override returns (PrivilegedCall[] memory c) {
         address admin = keys.admin();
-        address round = keys.holderOf(StokerKeys.Role.RoundKey);
-        address ladder = keys.holderOf(StokerKeys.Role.LadderKey);
-        address keeperNow = keys.holderOf(StokerKeys.Role.Keeper);
+        // While nobody holds a role, the key that was revoked: the zero address is nobody a call could come from.
+        address round = handler.holderOrFormer(StokerKeys.Role.RoundKey);
+        address ladder = handler.holderOrFormer(StokerKeys.Role.LadderKey);
+        address keeperNow = handler.holderOrFormer(StokerKeys.Role.Keeper);
         // A coin that has graduated where there is one, so only the caller stands between the call and a raise.
         uint256 k = handler.graduatedCount() != 0 ? handler.graduatedPool(0) : 0;
         PoolId id = _keys[k].toId();
