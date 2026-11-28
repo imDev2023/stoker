@@ -320,10 +320,10 @@ test.describe("with the chain shown", () => {
       const before = await evmBalance(coin.coin, creator.address);
       await page.getByRole("region", { name: "Your Creator Lock" }).getByRole("button", { name: /^Claim/ }).click();
       await expect.poll(async () => (await evmBalance(coin.coin, creator.address)) > before, { timeout: 60_000 }).toBe(true);
-      const sent = wallet.requests.filter((r) => r.method === "eth_sendTransaction");
+      const sent = wallet.requests.flatMap((r) => (r.method === "eth_sendTransaction" ? [r.transaction] : []));
       expect(sent).toHaveLength(1);
       const lock = (await api(`/v1/launches/${coin.coin}/lock`)) as { lock: string; claimed: string };
-      expect((sent[0]!.params as { to: string }[])[0]!.to.toLowerCase()).toBe(lock.lock.toLowerCase());
+      expect(sent[0]!.to!.toLowerCase()).toBe(lock.lock.toLowerCase());
       expect(await evmBalance(coin.coin, creator.address)).toBe(before + BigInt(lock.claimed));
 
       // /creator lists the wallet's coin on the chain.
