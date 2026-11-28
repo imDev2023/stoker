@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {PoolManager} from "@uniswap/v4-core/src/PoolManager.sol";
 
 import {DeploymentChecks} from "../../script/deployment/DeploymentChecks.sol";
@@ -104,6 +105,29 @@ contract DeploymentGateTest is Test, DeploymentChecks {
         assertEq(main.tickSpacing, 200);
         assertEq(f.roundDelay, 24 hours);
         assertEq(f.graduationHold, 1 hours);
+    }
+
+    /// The gate holds a chain to the decided Round Delay by the word of the chain's own file, `live`. So no
+    /// file may say it is not live unless it is a testnet's that this test names: a new chain's file marked
+    /// `"live": false` with a short delay, which the test above would not see, fails here until somebody
+    /// adds the chain to this test on purpose (the main session's read of `0c835e8a`).
+    function test_gate_everyChainFileIsALiveChains_butTheTestnetsNamedHere() public view {
+        VmSafe.DirEntry[] memory files = vm.readDir("script/config");
+        uint256 chains;
+        for (uint256 i; i < files.length; i++) {
+            // decided.json is no chain's file: it has no chain id.
+            if (!vm.keyExistsJson(vm.readFile(files[i].path), ".chainId")) continue;
+            Settings memory chain = _loadSettings(files[i].path);
+            chains++;
+            // The testnets: Robinhood Chain's, 46630.
+            if (chain.chainId == 46630) {
+                assertFalse(chain.live, "a testnet's file does not say it is live");
+                continue;
+            }
+            assertTrue(chain.live, string.concat(chain.name, ": a chain that is no testnet named here is a live chain"));
+            assertEq(chain.roundDelay, f.roundDelay, string.concat(chain.name, ": a live chain's Round Delay"));
+        }
+        assertEq(chains, 2, "a new chain's file is read here, and named a testnet or held as a live chain");
     }
 
     // ---------------------------------------------------------------- the set as deployed

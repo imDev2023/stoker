@@ -235,6 +235,20 @@ contract WholeSetHandler is Test {
         }
     }
 
+    /// What the rounds posted from one of a coin's pots still hold of it: the unpaid part of every round the
+    /// Guard has not cancelled. A new root may owe the pot less exactly this, so a cancel must free what its
+    /// round reserved and neither a payment nor anything else may move what a pot has free.
+    function reservedByRounds(uint256 pool, bool earnings, Currency asset) external view returns (uint256 reserved) {
+        for (uint256 i; i < _rounds.length; i++) {
+            Round storage r = _rounds[i];
+            if (
+                r.cancelled || r.pool != pool || r.earnings != earnings
+                    || Currency.unwrap(r.asset) != Currency.unwrap(asset)
+            ) continue;
+            reserved += r.total - r.paidSum;
+        }
+    }
+
     /// Who holds a role, or, while nobody does, the key the Admin revoked: a revoked key goes on trying, and
     /// the zero address is nobody a call could come from.
     function holderOrFormer(StokerKeys.Role role) public view returns (address who) {
@@ -752,7 +766,14 @@ contract WholeSetHandler is Test {
         EarningsDestination d = t.destinationAt(destinationSeed % 3);
         PoolKey memory key = t.keyOf(k);
         bool own = hook.termsOf(key.toId()).creatorDestination == address(d);
-        uint256 waiting = hook.creatorCreditedOf(key.toId()) - d.appliedOf(key.toId());
+        uint256 earned = hook.creatorCreditedOf(key.toId());
+        uint256 appliedSoFar = d.appliedOf(key.toId());
+        // A Destination never applies more than its coin earned: counted here, never left to an underflow.
+        if (appliedSoFar > earned) {
+            misapplied++;
+            return;
+        }
+        uint256 waiting = earned - appliedSoFar;
         _begin();
         vm.prank(_actor(callerSeed));
         try d.applyEarnings(key) returns (uint256 amount) {
@@ -1213,7 +1234,9 @@ contract WholeSetHandler is Test {
         // It went through: it had to, and each holder received exactly what its claims owed it.
         if (e.refusal != bytes4(0)) roundMisbehaved++;
         for (uint256 h; h < 3; h++) {
-            if (t.balanceIn(asset, holders[h]) - held[h] != e.toHolder[h]) roundMisbehaved++;
+            // Compared before it is subtracted: a balance that fell would underflow, undo this call and hide.
+            uint256 holds = t.balanceIn(asset, holders[h]);
+            if (holds < held[h] || holds - held[h] != e.toHolder[h]) roundMisbehaved++;
         }
         claimsPassedOver += e.passedOver;
         uint256 paidNow;
@@ -1257,7 +1280,12 @@ contract WholeSetHandler is Test {
             else fromTax += r.leaf[to_[c]];
         }
         (uint256 taxNow, uint256 earningsNow) = _potsOf(i);
-        if (taxPot - taxNow != fromTax || earningsPot - earningsNow != fromEarnings) potMixups++;
+        // A pot only falls by a claim. One that rose is counted, never left to an underflow that would undo
+        // this call and hide it.
+        if (
+            taxNow > taxPot || earningsNow > earningsPot || taxPot - taxNow != fromTax
+                || earningsPot - earningsNow != fromEarnings
+        ) potMixups++;
     }
 
     // ------------------------------------------------ the Creator Lock

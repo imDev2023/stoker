@@ -434,6 +434,28 @@ contract DistributorInvariantTest is Test {
         }
     }
 
+    /// What a pot has free for a new root is the pot less what its live rounds still hold of it: every round
+    /// that is not cancelled keeps its total less what it has paid, and nothing else is held back. A post
+    /// takes exactly its total, a cancel frees exactly what its round had reserved, and a payment, a refused
+    /// payment put back and a deposit each leave the rest as it was. No other property here reads what a pot
+    /// has free: a cancel that freed nothing passed all nine (the main session's read of PR #285).
+    function invariant_whatAPotHasFreeIsThePotLessItsLiveRounds() public view {
+        for (uint256 a; a < 2; a++) {
+            for (uint256 c; c < 2; c++) {
+                address coin = handler.coins(c);
+                Currency asset = handler.assets(a);
+                uint256 held;
+                uint256 rounds = d.roundCount();
+                for (uint256 id = 1; id <= rounds; id++) {
+                    Distributor.Round memory r = d.roundOf(id);
+                    if (r.cancelled || r.coin != coin || Currency.unwrap(r.asset) != Currency.unwrap(asset)) continue;
+                    held += r.total - r.paid;
+                }
+                assertEq(d.availableOf(coin, asset) + held, d.potOf(coin, asset), "what a pot has free");
+            }
+        }
+    }
+
     /// A coin's rounds never pay more than that coin's own pot received.
     function invariant_aRoundNeverPaysMoreThanItsCoinsPot() public view {
         for (uint256 a; a < 2; a++) {

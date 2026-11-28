@@ -103,7 +103,8 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
     /// them: one inside the Round Delay, on a cancelled round, or past a false root's total was refused by its
     /// name; one paid already was passed over and paid nothing; every other paid its holder exactly its leaf.
     /// The Distributor's own record of each round agrees with the campaign's: what it paid, whom, and whether
-    /// the Guard cancelled it. Nobody but the round key of the moment posted a root.
+    /// the Guard cancelled it. What each pot has free for a new root is the pot less what its live rounds
+    /// still hold. Nobody but the round key of the moment posted a root.
     function invariant_aRoundNeverPaysMoreThanItsCoinsPot() public view {
         assertEq(handler.potMixups(), 0, "a root or a claim reached past its own pot");
         assertEq(handler.roundMisbehaved(), 0, "a claim or a cancel did other than its round's book says");
@@ -120,6 +121,7 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
                 assertEq(distributor.earningsPotOf(coin, assets[a]), earningsIn - handler.paid(k, true, assets[a]));
                 assertLe(distributor.reservedOf(coin, assets[a]), distributor.potOf(coin, assets[a]));
                 assertLe(distributor.earningsReservedOf(coin, assets[a]), distributor.earningsPotOf(coin, assets[a]));
+                _whatAPotHasFree(k, coin, assets[a]);
             }
         }
         uint256 rounds = distributor.roundCount();
@@ -137,6 +139,25 @@ contract WholeSetInvariantTest is WholeSetFixture, ConservationProperties, Solve
                 assertEq(distributor.isClaimed(n, holders[h]), paidTo[h], "a holder is paid once for a round");
             }
         }
+    }
+
+    /// What a pot has free for a new root is the pot less what its live rounds still hold of it, by the
+    /// campaign's own book of every round (its total, what it paid, whether the Guard cancelled it): a post
+    /// takes exactly its total, a cancel frees exactly what its round had reserved, and neither a payment nor
+    /// anything else moves it. Without this, a cancel that freed nothing kept every figure the campaign read
+    /// in order while a cancelled round's total stayed out of every later root's reach for good (the main
+    /// session's read of `0c835e8a`).
+    function _whatAPotHasFree(uint256 k, address coin, Currency asset) internal view {
+        assertEq(
+            distributor.availableOf(coin, asset) + handler.reservedByRounds(k, false, asset),
+            distributor.potOf(coin, asset),
+            "what a Reward Tax pot has free is not the pot less what its live rounds still hold"
+        );
+        assertEq(
+            distributor.earningsAvailableOf(coin, asset) + handler.reservedByRounds(k, true, asset),
+            distributor.earningsPotOf(coin, asset),
+            "what an earnings pot has free is not the pot less what its live rounds still hold"
+        );
     }
 
     // ------------------------------------------------ 4. the Credits of a fee sum to the fee
