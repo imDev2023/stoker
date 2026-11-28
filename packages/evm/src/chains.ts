@@ -142,6 +142,11 @@ export type EvmDeployment = {
   retryRuns?: number;
   retryRunsUnclear?: number;
   /**
+   * How many coins' Tax Vault books one Keeper run reads at most (#302): those that traded, the latest to trade first;
+   * 200 unless set. A test sets it low to see the order and the filter decide who is in it.
+   */
+  maxVaultCoins?: number;
+  /**
    * The deployment's Creator Earnings Destinations (#248): the contracts a Launch may name as the owner of its
    * Creator's Credits, whose earnings the Keeper applies (#254). A Launch that names none of them pays a wallet.
    */

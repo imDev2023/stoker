@@ -27,7 +27,7 @@ const CLAIM_BATCH = 50;
 const MAX_CLAIMS = 500;
 /** The owners whose Credits one run reads, per asset: the Admin first, the rest in a new order every run. */
 const MAX_OWNERS_READ = 400;
-/** Coins whose Tax Vault books one run reads: those that traded, the latest to trade first. */
+/** Coins whose Tax Vault books one run reads unless the deployment sets `maxVaultCoins`: those that traded, the latest to trade first. */
 const MAX_VAULT_COINS = 200;
 /** A coin's first day, in which its Opening Fees (ADR 0026) wait for the Tax Vault whatever its type. */
 const OPENING_DAY_MS = 86_400_000;
@@ -337,7 +337,7 @@ function vaultCoins(db: Db, c: EvmChainConfig) {
       or(sql`${launches.taxKind} is not null`, inArray(launches.earningsDestination, ["burn", "liquidity"]), gt(launches.createdAt, new Date(Date.now() - OPENING_DAY_MS))),
     ))
     .orderBy(desc(lastTrade))
-    .limit(MAX_VAULT_COINS);
+    .limit(c.maxVaultCoins ?? MAX_VAULT_COINS);
 }
 
 /**

@@ -136,6 +136,8 @@ export type StackOptions = {
    * list every Quote Asset, stay as they are.
    */
   unluckyQuote?: boolean;
+  /** Settings of the EVM deployment beside its addresses (#302), such as the Keeper's limit of Tax Vault coins a run. */
+  evmDeployment?: { maxVaultCoins?: number };
   web?: boolean;
 };
 
@@ -548,7 +550,7 @@ export async function startStack(opts: StackOptions = {}): Promise<{ env: StackE
       ANON_PREPARE_RATE_LIMIT_PER_MINUTE: "1000000",
       SOL_ROUTE_SOURCE: "raydium-cpmm",
       SOL_ROUTE_POOLS: JSON.stringify(solRoutes.pools),
-      ...(evm ? { EVM_DEPLOYMENTS: JSON.stringify(deploymentOf(evm)), ROBINHOOD_RPC_URL: evm.rpcUrl, ...serverKeyVars(evm) } : {}),
+      ...(evm ? { EVM_DEPLOYMENTS: JSON.stringify(deploymentOf(evm, opts.evmDeployment)), ROBINHOOD_RPC_URL: evm.rpcUrl, ...serverKeyVars(evm) } : {}),
     };
     const api = await startApi({ port: apiPort, vars, databaseUrl: pg.url });
     cleanups.push(api.stop);
