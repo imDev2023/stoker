@@ -9,13 +9,15 @@
 #
 # The steps, in order: fund setup launch trade tend freeze lift graduate rounds pay. Three waits are the
 # chain's own and cannot be skipped on a live chain: the Reference Price must follow a First Buy before tend
-# (minutes), the Graduation Hold runs an hour between lift and graduate, and the Round Delay runs 24 hours
-# between rounds and pay. A step run early stops by name and sends nothing.
+# (minutes), the Graduation Hold runs an hour between lift and graduate, and the Round Delay runs between
+# rounds and pay: the deployment's own, read from its Distributor (24 hours on a live chain, the testnet
+# file's few minutes on a testnet; ADR 0029). A step run early stops by name and sends nothing.
 #
 # The keys are files, <role>.key, one line each (0x and 64 hex digits), in REHEARSAL_KEYS (by default
 # ~/.config/stoker/<chain>): deployer admin round ladder keeper creator trader holder issuer. They are read
-# into the environment of the one forge process and are never arguments, never printed. On a fork with no
-# such directory, throwaway keys are made for the run.
+# into the environment of the one forge process and are never arguments, never printed. A fork makes
+# throwaway keys for the run and never reads the default directory, where the testnet's real keys may be;
+# it reads a directory only when REHEARSAL_KEYS names one.
 #
 # Every transaction a step sent is appended to cache/deployments/<chain id>.rehearsal.jsonl (a fork's to
 # <chain id>.fork-rehearsal.jsonl) with its step, its function, its block and its gas.
@@ -36,6 +38,14 @@ jq -e .rehearsal "$config" >/dev/null || { echo "$config has no rehearsal figure
 keys=${REHEARSAL_KEYS:-$HOME/.config/stoker/$chain}
 roles="deployer admin round ladder keeper creator trader holder issuer"
 mkdir -p cache/deployments
+# Forge names a step's record by the step and the chain alone, the same for a fork of a chain and for the chain
+# itself. A fork keeps its records in a folder of its own, under cache/, so a fork run never writes over or
+# removes what a live run left under broadcast/.
+broadcast_dir=broadcast
+if [ "$target" = fork ]; then
+  broadcast_dir=cache/fork-broadcast
+  export FOUNDRY_BROADCAST=$broadcast_dir
+fi
 
 address_of() { cast wallet address "$(tr -d '[:space:]' < "$keys/$1.key")" 2>/dev/null; }
 
@@ -53,10 +63,10 @@ step() {
   local flags=(--broadcast --slow --non-interactive)
   [ "$name" = report ] && flags=()
   echo "== $name"
-  # Forge names a step's record by the step and the chain alone, so the last run's is still there, a fork's
-  # under the chain's own id: a step that stops and sends nothing must never be read as that one (the review
-  # of #285: a step run early logged the earlier run's transactions as its own and the script went on).
-  local sent="broadcast/Rehearsal.s.sol/$chain_id/$name-latest.json"
+  # Forge names a step's record by the step and the chain alone, so the last run's is still there: a step
+  # that stops and sends nothing must never be read as that one (the review of #285: a step run early logged
+  # the earlier run's transactions as its own and the script went on).
+  local sent="$broadcast_dir/Rehearsal.s.sol/$chain_id/$name-latest.json"
   rm -f "$sent"
   local output status=0
   output=$(CONFIG=$config DEPLOYMENT=$record forge script script/Rehearsal.s.sol --sig "$name()" --rpc-url "$rpc" \
@@ -95,7 +105,8 @@ case "$target" in
     rpc="http://127.0.0.1:$port"
     for _ in $(seq 1 100); do cast chain-id --rpc-url "$rpc" >/dev/null 2>&1 && break; sleep 0.2; done
     [ "$(cast chain-id --rpc-url "$rpc")" = "$chain_id" ] || { echo "the fork is not chain $chain_id" >&2; exit 1; }
-    if [ ! -f "$keys/admin.key" ]; then
+    # Nothing leaves a fork, but a fork run needs no real key, so it never reads the default directory.
+    if [ -z "${REHEARSAL_KEYS:-}" ] || [ ! -f "$keys/admin.key" ]; then
       made_keys=$(mktemp -d); keys=$made_keys
       for role in $roles; do (umask 077; cast wallet new --json | jq -r '.data[0].private_key // .[0].private_key' > "$keys/$role.key"); done
     fi
@@ -120,8 +131,8 @@ case "$target" in
       forge script script/Deploy.s.sol --rpc-url "$rpc" --broadcast --slow --non-interactive >/dev/null
     jq -c '(.receipts | map({key: .transactionHash, value: .}) | from_entries) as $r | .transactions[] | ($r[.hash]) as $x
       | {step: "deploy", hash: .hash, to: .contractAddress, contract: .contractName, call: "constructor", from: .transaction.from,
-         status: $x.status, block: $x.blockNumber, gasUsed: $x.gasUsed}' "broadcast/Deploy.s.sol/$chain_id/run-latest.json" >> "$log"
-    echo "== deploy: $(jq '.transactions | length' "broadcast/Deploy.s.sol/$chain_id/run-latest.json") transactions"
+         status: $x.status, block: $x.blockNumber, gasUsed: $x.gasUsed}' "$broadcast_dir/Deploy.s.sol/$chain_id/run-latest.json" >> "$log"
+    echo "== deploy: $(jq '.transactions | length' "$broadcast_dir/Deploy.s.sol/$chain_id/run-latest.json") transactions"
     check() { CONFIG=$config DEPLOYMENT=$record KEYS=${1:-} ADMIN=$(address_of admin) \
       forge script script/CheckDeployment.s.sol --rpc-url "$rpc" 2>&1 | /usr/bin/grep -E 'FAILED|checks made|every check passed'; }
     check
@@ -138,7 +149,11 @@ case "$target" in
     wait_for 3700
     step "$rpc" "$record" "$log" graduate
     step "$rpc" "$record" "$log" rounds
-    wait_for 86500
+    # The Round Delay is the deployment's own: read from the Distributor just deployed, never assumed.
+    round_delay=$(cast call "$(jq -r .contracts.distributor "$record")" 'ROUND_DELAY()(uint256)' --rpc-url "$rpc" | awk '{print $1}')
+    case "$round_delay" in ''|*[!0-9]*) echo "the Distributor's Round Delay could not be read" >&2; exit 1 ;; esac
+    echo "-- the Round Delay of this deployment is $round_delay seconds"
+    wait_for $((round_delay + 100))
     step "$rpc" "$record" "$log" pay
     # A fork alone can wait out a Creator Lock's seven days.
     wait_for 604800

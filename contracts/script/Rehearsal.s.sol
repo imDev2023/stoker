@@ -20,8 +20,9 @@ import {EarningsDestination} from "../src/destinations/EarningsDestination.sol";
 /// @title Rehearsal
 /// @notice The rehearsal of the whole contract set on a testnet, and first on a fork of it (#251): one step a
 ///         call, in order, each sending real transactions from the rehearsal's own keys, with the two waits the
-///         chain's clock imposes between them (the Graduation Hold's hour before `graduate`, the Round Delay's
-///         24 hours before `pay`). `script/rehearse.sh` runs them.
+///         chain's clock imposes between them (the Graduation Hold's hour before `graduate`, the deployment's
+///         own Round Delay before `pay`: 24 hours on a live chain, the testnet file's few minutes on a
+///         testnet). `script/rehearse.sh` runs them.
 ///
 ///         setup     the Admin appoints the three server keys and each accepts; the issuer deploys the dollar
 ///                   stand-in; the Admin lists the native asset, the stand-in Stock Token and the dollar
@@ -36,7 +37,7 @@ import {EarningsDestination} from "../src/destinations/EarningsDestination.sol";
 ///                   Payout Calls
 ///         rounds    a false Round Root posted and cancelled by the Guard, the true one posted again, and a
 ///                   round of source `earnings`
-///         pay       24 hours later: the Keeper pushes every claim
+///         pay       the Round Delay later: the Keeper pushes every claim
 ///
 ///         Every refusal a step names is asked of the chain by a call inside the step's simulation, as the
 ///         address it names: it sends nothing, and a call that went through fails the step.
@@ -604,8 +605,16 @@ contract Rehearsal is RehearsalBase {
         _load();
         Distributor.Round memory third = d.distributor.roundOf(3);
         if (third.postedAt == 0) revert StepNotReady("run rounds first");
-        if (block.timestamp < uint256(third.postedAt) + d.distributor.ROUND_DELAY()) {
-            revert StepNotReady("the Round Delay has not run its 24 hours");
+        uint256 delay = d.distributor.ROUND_DELAY();
+        uint256 payableAt = uint256(third.postedAt) + delay;
+        if (block.timestamp < payableAt) {
+            revert StepNotReady(string.concat(
+                    "the Round Delay has not run: this deployment's is ",
+                    vm.toString(delay),
+                    " seconds, and the rounds pay in ",
+                    vm.toString(payableAt - block.timestamp),
+                    " more"
+                ));
         }
         (, Distributor.Claim[] memory tax) = _roundOf(2, reward.coin, d.distributor.roundOf(2).total);
         (, Distributor.Claim[] memory earnings) = _roundOf(3, reward.coin, third.total);

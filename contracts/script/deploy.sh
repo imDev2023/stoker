@@ -39,8 +39,15 @@ published="../packages/evm/deployments/$chain_id.json"
 pending="cache/deployments/$chain_id.pending.json"
 mkdir -p cache/deployments
 
-# Where forge leaves what it really sent: the transactions and their receipts.
-sent="broadcast/Deploy.s.sol/$chain_id/run-latest.json"
+# Where forge leaves what it really sent: the transactions and their receipts. Forge names that record by the
+# script and the chain alone, so a fork of a chain would write over the chain's own, the live testnet run's
+# among them: a fork keeps its records in a folder of its own, under cache/.
+broadcast_dir=broadcast
+if [ "$target" = fork ]; then
+  broadcast_dir=cache/fork-broadcast
+  export FOUNDRY_BROADCAST=$broadcast_dir
+fi
+sent="$broadcast_dir/Deploy.s.sol/$chain_id/run-latest.json"
 
 # A record's API block (`EvmDeployment` in packages/evm/src/chains.ts, what an API is given in EVM_DEPLOYMENTS):
 # a chain's name, the record's own addresses (six contracts, and the three Creator Earnings Destinations the
