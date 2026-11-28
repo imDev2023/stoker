@@ -158,7 +158,7 @@ The handler's 29 calls trade in all four kinds of swap, launch each type, lift p
 | --- | --- |
 | `invariant_liquidityNeverLeaves` | Every Seed Position is what its launch placed and every Support Liquidity position what was added; no removal went through, tried by code that takes what a removal returns; and every attempt, the owner's code's and a stranger's, was refused by the hook by its name. |
 | `invariant_aCreatorTierNeverFalls` | A tier is 1 to 3, never fell, and is the one the campaign's own last raise left; only the ladder key of the moment raised, never the Admin, never a key that was revoked, never before Graduation; Graduation was recorded an hour after a call first left the price at the target, and never changed. |
-| `invariant_aRoundNeverPaysMoreThanItsCoinsPot` | Each of a coin's pots is what reached it less what its own rounds paid; no root owed more than its own pot held; no round paid past its total. Every claim did what its round's own book says: one inside the Round Delay, on a cancelled round or past a false root's total was refused by its name, one paid already was passed over and paid nothing, and every other paid its holder exactly its leaf from its own round's pot. The Distributor's record of each round (its total, what it paid, whether it is cancelled, which holder is paid) is the campaign's. Only the round key of the moment posted. |
+| `invariant_aRoundNeverPaysMoreThanItsCoinsPot` | Each of a coin's pots is what reached it less what its own rounds paid; no root owed more than its own pot held; no round paid past its total. Every claim did what its round's own book says: one inside the Round Delay, on a cancelled round or past a false root's total was refused by its name, one paid already was passed over and paid nothing, and every other paid its holder exactly its leaf from its own round's pot. The Distributor's record of each round (its total, what it paid, whether it is cancelled, which holder is paid) is the campaign's. What each pot has free for a new root is the pot less what its live rounds still hold, by the campaign's own book of them. Only the round key of the moment posted. |
 | `invariant_theCreditsOfAFeeSumToTheFee` | Around every trader's swap each owner's Credit moved by its own part of the fee the rule gives for the trade's amount: the tier's share to the address the coin was launched with, the rest to the Admin of the moment, the Referrer Fee to the referrer named, nothing to anybody else, and the tax and the Opening Fee to the Tax Vault. Every fee's two Credits summed to it; every Credit is booked to an address a fee named; the claims back them one for one; they are the fees taken less the payments made. |
 | `invariant_noKeyOfOursMovesACreditALockOrASeed` | Around every call of the Admin, the round key, the ladder key and the Guard, made or refused, nothing no key may move had moved; a Payout Call paid owners alone; a lock paid its Creator alone, by its schedule. |
 | `invariant_conservation`, `invariant_solvency` | The security standards' own: every ledger of ours is backed; every Credit and every claim a posted round could still pay could be paid at once. |
@@ -188,6 +188,14 @@ The handler's 29 calls trade in all four kinds of swap, launch each type, lift p
    Every argument is read before the prank.
 6. **The window around a key's call missed calls.**
    It now closes around the Guard's `cancelRoots`, the Admin's `registry.list`, the delisting of an asset coins are paired with, a revoke that leaves its role vacant, and every key's call made while a role is vacant, when the key that was revoked goes on trying; and it closes around a call that was refused as well as one that went through.
+
+A seventh came from the main session's read of the reworked campaign at `0c835e8a`, and is closed on this tree:
+
+7. **No campaign held what a pot has free.**
+   With the line of the Guard's cancel that frees what the round had reserved removed, every invariant of this campaign and all nine of the Distributor's own passed: the pots, `reservedOf <= potOf` and solvency were all still true, while a cancelled round's total stayed out of every later root's reach for good, the holders' money in the pot with no way out.
+   Only two tests driven by hand saw it.
+   `invariant_aRoundNeverPaysMoreThanItsCoinsPot` now holds `availableOf` and `earningsAvailableOf` of every coin's pots to the pot less the unpaid totals of that pot's live rounds, from the handler's own book of each round, and the Distributor's own campaign holds the same figure from the rounds it reads (`invariant_whatAPotHasFreeIsThePotLessItsLiveRounds`), where a refused payment put back is reached as well.
+   The same read noted that two of the handler's checks subtracted a reading after from a reading before, so a book that moved the wrong way would underflow, undo the handler's call and hide; they compare first now, as the fee's check did, and so does the reading of what a Destination's coin waits.
 
 **A green run is not an empty one.**
 A first version started every run from seven untraded coins, and a run of 64 calls reached Graduation in 10 runs of 130 and a paid round in 2.
@@ -222,8 +230,8 @@ That path rests on the test that drives the handler by hand and on the fork's `F
 `test_wholeSet_theHandlerReachesEverySubject` drives every call and counts each outcome exactly, so no invariant is held by a handler that never reaches its subject: each refused claim there is a call that was made, and the count of each refusal is asserted.
 
 **Each invariant fails when its guard is removed.**
-Twenty-two guards were removed in turn on 2026-11-28, each in a scratch copy of the workspace, the worktree's sources never touched: the seven of the first run, the Distributor's three the review named and the hook that refuses pokes and passes real removals, seven more that the rework can now see, and four of the Round Delay's own.
-The first eighteen were run against the whole campaign, both contracts, at the default depth (32 runs of 128 calls), with `--no-dynamic-test-linking` (below).
+Twenty-five guards were removed in turn on 2026-11-28, each in a scratch copy of the workspace, the worktree's sources never touched: the seven of the first run, the Distributor's three the review named and the hook that refuses pokes and passes real removals, seven more that the rework can now see, three about what a pot has free, and four of the Round Delay's own.
+Twenty were run against the whole campaign, both contracts, at the default depth (32 runs of 128 calls), with `--no-dynamic-test-linking` (below).
 Every one failed an invariant in the campaign itself, by the name in the table, and not only the test driven by hand.
 
 | What was removed | The invariant that failed in the campaign |
@@ -237,6 +245,8 @@ Every one failed an invariant in the campaign itself, by the name in the table, 
 | A claim paid already is passed over (`isClaimed`) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: "a claim or a cancel did other than its round's book says" |
 | A round never pays past its total (`RoundTotalExceeded`) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: "a root or a claim reached past its own pot"; `invariant_solvency` |
 | A claim inside the Round Delay is refused (`RoundDelay`) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: "a root or a claim reached past its own pot"; `invariant_solvency` |
+| The Guard's cancel frees what its round had reserved (the line removed: it frees nothing) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: "what a Reward Tax pot has free is not the pot less what its live rounds still hold" |
+| A claim leaves what its pot has free as it was (made to free what it paid) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: the same message; `invariant_solvency` |
 | Only the round key posts a root (`NotRoundKey`) | `invariant_aRoundNeverPaysMoreThanItsCoinsPot`: "a root posted by other than the round key of the moment"; `invariant_accessControl`: "postRoot, by the ladder key" |
 | The platform's Credit is the fee less the Creator's (written as its own rounded share instead) | `invariant_theCreditsOfAFeeSumToTheFee` |
 | The Creator's share booked to the Admin and the Admin's to the Creator, every sum kept | `invariant_theCreditsOfAFeeSumToTheFee`; `invariant_conservation`: "a Destination holds and is owed what its coins wait" |
@@ -250,7 +260,17 @@ Every one failed an invariant in the campaign itself, by the name in the table, 
 Each also fails `test_wholeSet_theHandlerReachesEverySubject`, at the count the removal changes, with one exception that the run found and that is mended.
 With `NotRoundKey` removed that test stayed green: the only other poster it tried was the Guard, whom `GuardCannotPost` refuses on its own.
 A stranger's attempt was added to it, and run again it fails with "only the round key posts: 3 != 2".
-The other seventeen removals were run before that one line was added to the test; the handler, the fixture and the invariants were as they are on this tree, and the campaign as it stands passes on this tree in both contracts.
+The other seventeen removals of the first eighteen were run before that one line was added to the test, and before the campaign held what a pot has free: since then the handler gained one view and compares three readings before it subtracts them, and the invariants gained one assertion, so nothing that failed then can pass now.
+The campaign as it stands passes on this tree in both contracts.
+
+The two rows about what a pot has free are the main session's finding at `0c835e8a`: with the Guard's cancel freeing nothing, every invariant of this campaign and of the Distributor's own passed.
+They were run on this tree, and so were three against the Distributor's own campaign, which now holds the same figure from the rounds it reads and reaches a refused payment as well:
+
+| What was removed, against the Distributor's own campaign | The invariant that failed |
+| --- | --- |
+| The Guard's cancel frees what its round had reserved | `invariant_whatAPotHasFreeIsThePotLessItsLiveRounds`, and no other of its ten |
+| A refused payment put back leaves what its pot has free as it was (made to raise it) | `invariant_whatAPotHasFreeIsThePotLessItsLiveRounds`; `invariant_eachPotIsItsDepositsLessItsPayments`, by an underflow in the Distributor's own view |
+| A claim leaves what its pot has free as it was (made to free what it paid) | `invariant_whatAPotHasFreeIsThePotLessItsLiveRounds`; `invariant_eachPotIsItsDepositsLessItsPayments`, by the same underflow |
 
 The last four are the Round Delay's own, run against the unit tests that name them:
 
@@ -300,15 +320,18 @@ Said here so nobody reads the table above as more than it is.
 The campaign runs fewer and longer runs than the profile's, since Graduation, a raise, a lock's claim and a paid round each come at the end of a sequence: in CI 64 runs of 256 calls for the eight invariants (16,384 calls, every invariant after each), and 32 runs of 128 for the two probing properties, each probe a snapshot rolled back.
 The reworked handler does more around every call than the first one did: each owner's Credit, the claims and the trader's balance read on both sides of a trade, and the fees worked out a second time; a hash of everything no key may move on both sides of every key's call, refused or made; 51 values read after every call; and the invariants read every round's own book.
 On this Mac on 2026-11-28, under a moderate load, at CI's depth the main contract took 201 seconds and its probes 55, of 1,265 seconds of CPU for the whole local suite, whose wall time, 207 seconds, the campaign now sets; at the default depth 54 seconds and 27, of 473, with a wall time of 63.
+Those are of the commit before the campaigns came to hold what a pot has free; with that, and under a heavier load, the same run took 279 seconds and 76 at CI's depth, of 1,838 and 283, and the Distributor's own campaign, whose new property reads every round after every call, 212 where it took 129.
 Before the rework the main contract took 168 seconds at CI's depth, under a heavier load; under that heavier load, in a scratch copy, the reworked one took 326, so the rework about doubles it.
-In CI's `contracts` job the first campaign's main contract took 103 seconds and its probes 16 (run 46056373135, 2026-11-27); the reworked one's time there is to be read from this tree's first run, and about 200 seconds is what the local figures say to expect.
+In CI's `contracts` job the first campaign's main contract took 103 seconds and its probes 16 (run 46056373135, 2026-11-27); the reworked one's took 174 and 44 (run 46188595615, 2026-11-28, the first with the rework and the commit before the last property), of 882 seconds of CPU for that commit's 592 local tests and 267 of wall time.
+That run's job took 26 minutes 29: the build 20 minutes 59, the step that runs every local test 4 minutes 27, the gate 23 seconds.
 The job's time follows the runner it lands on, so it was given as ranges over 2026-11-27's runs, before the rework: five of `main` on the same sources took 15 minutes 06 to 19 minutes 47, and this slice's three took 19 minutes 18, 25 minutes 04 and 26 minutes 40.
 Of those three, the build, which compiles this slice's scripts and tests, took 15 minutes 51 to 21 minutes 32 (12 minutes 26 to 16 minutes 15 on `main`); the step that runs every local test 2 minutes 16 to 4 minutes 09 (1 minute 42 to 3 minutes 11 on `main`); and the gate itself (Slither's install, the sources built for it, solhint, Slither and the pre-deployment gate) 28 to 37 seconds.
-On those averages the slice added about six minutes, and 26 minutes 40 was too near the job's limit of 30, which is 45 since this slice; the rework adds about two more to the tests' step, and the whole-set files are larger to build.
+On those averages the slice added about six minutes, and 26 minutes 40 was too near the job's limit of 30, which is 45 since this slice; the rework adds a minute or two to the tests' step, and one run says no more than that about the build.
 
 The build is the part to watch, and not for its time.
 With this slice's tests added, one compiler process building the whole workspace held 11 GB, and CI's 16 GB runner died in the build step twice with no compiler error.
-CI now builds in parts (`script/build.sh`), each a process that ends; the largest of them held 4.7 GB, measured the same way before the rework (`README.md`, gotcha 48), and it is the part with the invariant campaigns, which the rework made larger: that step of this tree's first CI run is the one to read.
+CI now builds in parts (`script/build.sh`), each a process that ends; the largest of them held 4.7 GB, measured the same way before the rework (`README.md`, gotcha 48), and it is the part with the invariant campaigns, which the rework made larger.
+Its footprint was not measured again; the build step of the first CI run with the rework finished in 20 minutes 59, inside the range of the day before.
 
 ## 4. The checks of a deployment
 
@@ -317,6 +340,7 @@ The one check a testnet does not make is the Round Delay held to the decided 24 
 `docs/runbooks/evm-mainnet.md` lists what the checks assert and why.
 `test/unit/DeploymentGate.t.sol` makes each mistake a deployment could carry for good, one a test, and reads the name of the check that refuses it: a live chain with a Round Delay of five minutes, whatever its file says, and one of 48 hours; the testnet's own file marked live; a Round Delay that is not the file's; one outside the Distributor's bounds, which never deploys; a Distributor made for another vault, the Admin as a server key, one address in two roles, the deployer as the Admin, a piece of 100, a ladder off the decided shares, a setting that is not the file's, a Destination of another deployment, a hook that is not this build's, other code at a contract's address, a missing contract and the wrong chain.
 It also holds the two chain files to each other: the same figure for every setting but the Round Delay, Robinhood Chain's saying it is live with 86,400 and its testnet's saying it is not with 300.
+And it reads every file under `script/config`: the gate takes a file's own word for whether its chain is live, so a file that says it is not must be a testnet's that the test names, and a third chain's file marked not live with a short delay fails there until somebody names it on purpose (shown with such a file in a scratch copy).
 
 Proven on forks through the scripts themselves, on 2026-11-28 with the Round Delay a setting:
 
