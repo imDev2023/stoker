@@ -125,7 +125,17 @@ describe.skipIf(!hasEvm)("EVM chain: a Payout Call read again", () => {
     await runIndexer();
     await runKeeper();
     const received = (await balanceOf(NATIVE, creator.address)) - start;
-    const toCreator = async () => (await ledgerOf("chain=robinhood")).filter((e) => e.destination === creator.address);
+    // Every page: an entry a replay writes lands at its old block, far down a busy Ledger.
+    const toCreator = async () => {
+      const all: Awaited<ReturnType<typeof ledgerOf>> = [];
+      for (let before = ""; ; ) {
+        const page = (await (await fetch(`${env().apiUrl}/v1/ledger?chain=robinhood&limit=100${before ? `&before=${before}` : ""}`)).json()) as { entries: typeof all; next: string | null };
+        all.push(...page.entries);
+        if (!page.next) break;
+        before = page.next;
+      }
+      return all.filter((e) => e.destination === creator.address);
+    };
     const net = async () => ((await (await fetch(`${env().apiUrl}/v1/revenue`)).json()) as { platformNet: { lamports: string } }).platformNet.lamports;
     const before = await toCreator();
     const netBefore = await net();
