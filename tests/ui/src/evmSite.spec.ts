@@ -59,8 +59,8 @@ const moving = (page: Page) => [
   // The chart once it has a trade (its clock ticks every second), and the statement's link, an address: as evmChain.spec.ts masks them.
   page.locator('[data-chart]:not([data-chart="empty"])'),
   page.locator("[data-unaudited] a"),
-  // The claim's amount grows every second of the chain's clock.
-  page.getByRole("region", { name: "Your Creator Lock" }).getByRole("button"),
+  // The claim's amount grows every second of the chain's clock, and the button's width with its digits: its whole row.
+  page.getByRole("region", { name: "Your Creator Lock" }).getByRole("button").locator("xpath=.."),
 ];
 
 /** A whole-page shot at each look, the moving parts masked. */
@@ -78,15 +78,27 @@ async function shootAtEveryLook(page: Page, context: BrowserContext, baseURL: st
 const word = (n = 6) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "ABCDEFGJKLMNPQSTUVWXYZ"[b % 22]).join("");
 const ticker = () => word(5);
 
+/**
+ * A launch under fixed names, so every run's shots are the same; under names of its own when Copy Protection refuses
+ * those, which happens only when a worker restarts after a failed flow and seeds a second time on the same stack.
+ */
+async function launchOnce(creator: EvmKey, fields: Parameters<typeof launchEvmViaApi>[1]) {
+  try {
+    return await launchEvmViaApi(creator, fields);
+  } catch (e) {
+    if (!/: 409 /.test(String(e))) throw e;
+    return launchEvmViaApi(creator, { ...fields, name: `${fields.name} ${word()}`, symbol: ticker() });
+  }
+}
+
 let seeded: { stock: EvmCoin; native: EvmCoin; creator: EvmKey } | null = null;
 /** Two coins on the chain the shots and flows read: one paired with the Stock Token, one with the native asset, each traded once. */
 async function seed() {
   if (seeded) return seeded;
   await listStock();
   const creator = await fundedEvmKey({ stock: 10n ** 17n });
-  // Names of this run's own: a worker that restarts after a failed flow seeds again, and Copy Protection refuses a name twice.
-  const stock = await launchEvmViaApi(creator, { name: `Juniper Stock ${word()}`, symbol: ticker(), quote: STOCK.address, firstBuy: 4n * 10n ** 16n });
-  const native = await launchEvmViaApi(creator, { name: `Quarry Native ${word()}`, symbol: ticker(), firstBuy: 10n ** 15n });
+  const stock = await launchOnce(creator, { name: "Juniper Stock", symbol: "JNPRS", quote: STOCK.address, firstBuy: 4n * 10n ** 16n });
+  const native = await launchOnce(creator, { name: "Quarry Native", symbol: "QYNTV", firstBuy: 10n ** 15n });
   const trader = await fundedEvmKey({ eth: 10n });
   await buyViaApi(trader, native.coin, 10n ** 16n);
   await runEvmIndexer();
@@ -158,9 +170,14 @@ test.describe("with the chain shown", () => {
     await pub.waitForTransactionReceipt({
       hash: await wallet(buyer.key).writeContract({ address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, native.coin], buyer.address, deadline], value: 10n ** 15n }),
     });
-    await runEvmIndexer();
-    const read = EvmOutsideTrading.parse(await api(`/v1/launches/${native.coin}/outside`));
+    // The Indexer's run, and the look after it, until the swap is read: a run asked for while the cron's holds the lease is skipped.
+    let read = EvmOutsideTrading.parse(await api(`/v1/launches/${native.coin}/outside`));
+    for (let i = 0; i < 10 && !(read.pools[0]?.trades === 1); i++) {
+      await runEvmIndexer();
+      read = EvmOutsideTrading.parse(await api(`/v1/launches/${native.coin}/outside`));
+    }
     expect(read.pools).toHaveLength(1);
+    expect(read.pools[0]!.trades).toBe(1);
 
     await page.goto(`/coin/${native.coin}`);
     await expectHydrated(page);
@@ -296,7 +313,13 @@ test.describe("with the chain shown", () => {
     await shootAtEveryLook(page, context, baseURL, "/fees", "fees");
     await shootAtEveryLook(page, context, baseURL, "/contracts", "contracts");
     await shootAtEveryLook(page, context, baseURL, `/assets/${STOCK.address}`, "stock-token");
-    await shootAtEveryLook(page, context, baseURL, "/assets", "assets");
+    // The chain's section of /assets alone: the Solana assets' counts are those of whichever Solana coins earlier specs launched.
+    for (const look of LOOKS) {
+      await setLook(page, context, baseURL, look);
+      await page.goto("/assets");
+      await settled(page);
+      await expect(page.getByRole("region", { name: CHAIN_NAME })).toHaveScreenshot(`evm-site-assets-${look.name}.png`, { mask: moving(page) });
+    }
   });
 
   // Last: the clock moves forward from here (an hour, then a lock's cliff and half its release).
@@ -306,7 +329,7 @@ test.describe("with the chain shown", () => {
     test("claims a released Creator Lock from the coin's page with the EVM test wallet, and /creator lists the coin with what it earned", async ({ page, context, baseURL }) => {
       await seed();
       const creator = await fundedEvmKey({ eth: 10n });
-      const coin = await launchEvmViaApi(creator, { name: `Larch Lock ${word()}`, symbol: ticker(), lock: { bps: 1_000, cliffSeconds: WEEK, unlockSeconds: WEEK } });
+      const coin = await launchOnce(creator, { name: "Larch Lock", symbol: "LRCHK", lock: { bps: 1_000, cliffSeconds: WEEK, unlockSeconds: WEEK } });
       // Past the Opening Fee, a buy over the Graduation Target, its hour held, and the next buy records Graduation.
       const whale = await fundedEvmKey({ eth: 200n });
       await warpFork(21);

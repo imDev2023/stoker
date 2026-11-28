@@ -68,9 +68,14 @@ export function EvmOutsideTradingCard({ outside, launch, explorer, coinDecimals,
         </ul>
       )}
       <p className={styles.note}>
-        {outside.indexedThrough
-          ? `Counted from the trades the Indexer has read, through block ${outside.indexedThrough.block.toLocaleString("en-US")}, in every ${outside.venues.map((v) => VENUES[v]).join(", ")} pool anyone opened with ${launch.symbol} in it.`
-          : `The Indexer has not looked for ${launch.symbol}'s other pools yet.`}
+        {outside.indexedThrough ? (
+          <>
+            Counted from the trades the Indexer has read, through block <span className="mono">{outside.indexedThrough.block.toLocaleString("en-US")}</span>
+            {`, in every ${outside.venues.map((v) => VENUES[v]).join(", ")} pool anyone opened with ${launch.symbol} in it.`}
+          </>
+        ) : (
+          `The Indexer has not looked for ${launch.symbol}'s other pools yet.`
+        )}
       </p>
     </section>
   );
