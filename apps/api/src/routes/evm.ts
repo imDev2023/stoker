@@ -4,9 +4,10 @@ import { Connection } from "@solana/web3.js";
 import { zeroAddress, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { RecordBurnCarry, type EvmChainKeys, type EvmKey, type EvmKeysPage } from "@launchpad/contract";
+import type { Hex } from "viem";
 import { WSOL_MINT } from "@launchpad/chain";
 import { NATIVE, stokerKeysAbi } from "@launchpad/evm";
-import { ledgerEntries } from "@launchpad/db";
+import { ledgerEntries, type Db } from "@launchpad/db";
 import { operationsKey, type AppEnv } from "../env";
 import { withoutRpcUrl, type EvmChainConfig } from "../chains/evm/config";
 import { evmClient } from "../chains/evm/indexer";
@@ -92,26 +93,46 @@ operatorEvmRoutes.post("/burn-carries", async (c) => {
   const { chains } = readableChains(c.env);
   const chain = chains.find((x) => x.chain === body.data.chain);
   if (!chain) return c.json({ error: `this API reads no EVM chain called ${body.data.chain}` }, 400);
+  try {
+    return c.json(await recordCarry(c.get("db"), c.get("cfg").rpcUrl, operationsKey(c.env).publicKey.toBase58(), chain, body.data));
+  } catch (e) {
+    if (e instanceof CarryRefused) return c.json({ error: e.message }, 400);
+    // A chain's RPC failed: its URL, which carries the provider's key, never reaches the answer or a log.
+    return c.json({ error: withoutRpcUrl(e, chain).message.replaceAll(c.get("cfg").rpcUrl, "<RPC_URL>").split("\n")[0] }, 502);
+  }
+});
+
+class CarryRefused extends Error {}
+
+/**
+ * The carry as the two chains have it (the review of PR #293): the EVM transaction sent from the Admin's address with
+ * exactly the amount the owner gave as its value, and the Solana transaction that raised the operations wallet's
+ * balance by exactly the lamports given. Each figure is the chain's, never the request's alone.
+ */
+async function recordCarry(db: Db, solanaRpc: string, operations: string, chain: EvmChainConfig, carry: RecordBurnCarry) {
   const client = evmClient(chain);
-  const receipt = await client.getTransactionReceipt({ hash: body.data.evmTransaction as `0x${string}` }).catch(() => null);
-  if (!receipt || receipt.status !== "success") return c.json({ error: `${chain.profile.name} has no successful transaction ${body.data.evmTransaction}` }, 400);
+  const tx = await client.getTransaction({ hash: carry.evmTransaction as Hex }).catch((e: unknown) => (/NotFound/.test(String((e as Error).name)) ? null : Promise.reject(e)));
+  const receipt = tx ? await client.getTransactionReceipt({ hash: tx.hash }) : null;
+  if (!tx || !receipt || receipt.status !== "success") throw new CarryRefused(`${chain.profile.name} has no successful transaction ${carry.evmTransaction}`);
   const admin = await client.readContract({ address: chain.keys, abi: stokerKeysAbi, functionName: "admin" });
-  if (receipt.from.toLowerCase() !== admin.toLowerCase()) return c.json({ error: `${body.data.evmTransaction} was not sent from the Admin's address ${admin}` }, 400);
+  if (tx.from.toLowerCase() !== admin.toLowerCase()) throw new CarryRefused(`${carry.evmTransaction} was not sent from the Admin's address ${admin}`);
+  if (tx.value.toString() !== carry.amount) throw new CarryRefused(`${carry.evmTransaction} carried ${tx.value}, not ${carry.amount}`);
   const evmBlock = await client.getBlock({ blockNumber: receipt.blockNumber });
-  const cfg = c.get("cfg");
-  const connection = new Connection(cfg.rpcUrl, "confirmed");
-  const solana = await connection.getTransaction(body.data.solanaSignature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
-  if (!solana || solana.meta?.err) return c.json({ error: `Solana has no successful transaction ${body.data.solanaSignature}` }, 400);
-  const operations = operationsKey(c.env).publicKey.toBase58();
-  const inserted = await c.get("db").insert(ledgerEntries).values([
+  const solana = await new Connection(solanaRpc, "confirmed").getTransaction(carry.solanaSignature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  if (!solana?.meta || solana.meta.err) throw new CarryRefused(`Solana has no successful transaction ${carry.solanaSignature}`);
+  const keys = solana.transaction.message.getAccountKeys({ accountKeysFromLookups: solana.meta.loadedAddresses ?? null });
+  const at = keys.keySegments().flat().findIndex((k) => k.toBase58() === operations);
+  const received = at < 0 ? 0n : BigInt(solana.meta.postBalances[at]! - solana.meta.preBalances[at]!);
+  if (received.toString() !== carry.lamports) throw new CarryRefused(`${carry.solanaSignature} paid the operations wallet ${received} lamports, not ${carry.lamports}`);
+  const inserted = await db.insert(ledgerEntries).values([
     {
-      chain: chain.chain, signature: receipt.transactionHash, eventIndex: 0, kind: "burn_carry", assetMint: NATIVE, assetDecimals: chain.profile.native.decimals, amount: body.data.amount,
-      source: admin, destination: receipt.to ?? admin, launchMint: null, slot: Number(receipt.blockNumber), blockTime: new Date(Number(evmBlock.timestamp) * 1000),
+      chain: chain.chain, signature: receipt.transactionHash, eventIndex: 0, kind: "burn_carry", assetMint: NATIVE, assetDecimals: chain.profile.native.decimals, amount: carry.amount,
+      source: admin, destination: tx.to ?? admin, launchMint: null, slot: Number(receipt.blockNumber), blockTime: new Date(Number(evmBlock.timestamp) * 1000),
     },
     {
-      chain: "solana", signature: body.data.solanaSignature, eventIndex: 0, kind: "burn_carry", assetMint: WSOL_MINT.toBase58(), assetDecimals: 9, amount: body.data.lamports,
+      chain: "solana", signature: carry.solanaSignature, eventIndex: 0, kind: "burn_carry", assetMint: WSOL_MINT.toBase58(), assetDecimals: 9, amount: carry.lamports,
       source: admin, destination: operations, launchMint: null, slot: solana.slot, blockTime: new Date((solana.blockTime ?? Math.floor(Date.now() / 1000)) * 1000),
     },
   ]).onConflictDoNothing().returning({ chain: ledgerEntries.chain });
-  return c.json({ recorded: inserted.length });
-});
+  return { recorded: inserted.length };
+}

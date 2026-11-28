@@ -85,6 +85,8 @@ describe.skipIf(!hasEvm)("EVM chain: what the Keeper may send", () => {
   }, 400_000);
 
   test("nothing is sent while gas is above the deployment's ceiling, or for less than its least worth", async () => {
+    // The least worth is judged at a price: the chain's native asset has one once the price job has run.
+    expect((await runApiJob("evm-quotes")).status).toBe("succeeded");
     const creator = await evmWallet();
     const l = await launchCoin(creator);
     await swapExactIn(await evmWallet(), l, "buy", 10n ** 16n);

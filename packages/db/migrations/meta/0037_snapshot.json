@@ -1,5 +1,5 @@
 {
-  "id": "8cb784f4-a0fc-4e0b-a81d-bca8a649706b",
+  "id": "76b30106-5e31-427b-a62a-efe53e2390d0",
   "prevId": "f6a526bb-da2c-4bce-b0d1-3cdcf83cb0b2",
   "version": "7",
   "dialect": "postgresql",
@@ -1234,6 +1234,73 @@
           "columns": [
             "chain",
             "hash"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.evm_payment_refusals": {
+      "name": "evm_payment_refusals",
+      "schema": "",
+      "columns": {
+        "chain": {
+          "name": "chain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner": {
+          "name": "owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset": {
+          "name": "asset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refusals": {
+          "name": "refusals",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "last_at": {
+          "name": "last_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "next_at": {
+          "name": "next_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "evm_payment_refusals_chain_purpose_owner_asset_pk": {
+          "name": "evm_payment_refusals_chain_purpose_owner_asset_pk",
+          "columns": [
+            "chain",
+            "purpose",
+            "owner",
+            "asset"
           ]
         }
       },

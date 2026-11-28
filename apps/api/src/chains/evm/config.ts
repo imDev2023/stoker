@@ -29,8 +29,10 @@ function deployment(raw: unknown, i: number): EvmDeployment {
     if (!Number.isSafeInteger(v) || (v as number) < 1) throw fail(`${key} must be a whole number above zero`);
     return v as number;
   };
-  const destinations = d.destinations === undefined ? undefined : (() => {
+  // Required (the review of PR #293): without them a coin whose earnings go to a Destination would be read as a wallet's.
+  const destinations = (() => {
     const o = d.destinations as Record<string, unknown> | null;
+    if (typeof o !== "object" || o === null) throw fail("destinations must name the holders, burn and liquidity Destinations");
     const one = (key: string) => {
       const v = o?.[key];
       if (typeof v !== "string" || !ADDRESS.test(v)) throw fail(`destinations.${key} must be an address`);
@@ -38,11 +40,17 @@ function deployment(raw: unknown, i: number): EvmDeployment {
     };
     return { holders: one("holders"), burn: one("burn"), liquidity: one("liquidity") };
   })();
-  const keeperMin = d.keeperMinBalance;
-  if (keeperMin !== undefined && (typeof keeperMin !== "string" || !/^\d+$/.test(keeperMin))) throw fail("keeperMinBalance must be a whole number of raw units, as a string");
+  const whole = (key: string) => {
+    const v = d[key];
+    if (v === undefined) return undefined;
+    if (typeof v !== "string" || !/^\d+$/.test(v)) throw fail(`${key} must be a whole number, as a string`);
+    return BigInt(v);
+  };
+  const [keeperMinBalance, gasCeiling, keeperMinLamports] = [whole("keeperMinBalance"), whole("gasCeiling"), whole("keeperMinLamports")];
   return {
-    ...(destinations ? { destinations } : {}), behindAlertSeconds: positive("behindAlertSeconds"),
-    ...(keeperMin !== undefined ? { keeperMinBalance: BigInt(keeperMin as string) } : {}),
+    destinations, behindAlertSeconds: positive("behindAlertSeconds"),
+    ...(keeperMinBalance !== undefined ? { keeperMinBalance } : {}), ...(gasCeiling !== undefined ? { gasCeiling } : {}),
+    ...(keeperMinLamports !== undefined ? { keeperMinLamports } : {}),
     chain: d.chain, factory: addr("factory"), hook: addr("hook"), registry: addr("registry"), keys: addr("keys"), taxVault: addr("taxVault"), distributor: addr("distributor"),
     fromBlock: d.fromBlock as number, logBlockRange: positive("logBlockRange"), maxRangesPerRun: positive("maxRangesPerRun"), maxRunSeconds: positive("maxRunSeconds"),
     maxRequestsPerRun: positive("maxRequestsPerRun"), retryRuns: positive("retryRuns"), retryRunsUnclear: positive("retryRunsUnclear"),
@@ -98,4 +106,4 @@ function serverKey(env: Bindings, name: string): Hex | null {
 
 /** Every address of a deployment that is ours (#254): never a trader earning a rebate, never a Creator or a referrer. */
 export const ourAddresses = (c: EvmChainConfig) =>
-  [c.factory, c.hook, c.registry, c.keys, c.taxVault, c.distributor, ...(c.destinations ? Object.values(c.destinations) : [])].map((a) => a.toLowerCase());
+  [c.factory, c.hook, c.registry, c.keys, c.taxVault, c.distributor, ...Object.values(c.destinations)].map((a) => a.toLowerCase());

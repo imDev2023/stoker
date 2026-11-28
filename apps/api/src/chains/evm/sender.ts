@@ -1,11 +1,11 @@
 // Sending a job's transaction on an EVM chain (#254), as Solana's jobs send theirs (`job_transactions`): written down
 // with its hash and its signed bytes before it goes out, and settled by its hash. A run that dies after sending finds
 // it and records what landed; one that died before sending sends the same bytes again while their nonce is free; and a
-// transaction whose nonce another took is dropped, never sent twice. Every call a job makes is simulated first, so a
-// call the contract refuses (a Tax Vault piece too soon, nothing waiting) is a reason in the run's summary, never gas.
-import {
-  decodeErrorResult, keccak256, type Abi, type Account, type Address, type Hex, type PublicClient, type TransactionReceipt,
-} from "viem";
+// transaction is recorded as dropped only once its nonce is used and the chain has not known it for ten minutes, so a
+// receipt that could not be read never turns a payment that landed into one to make again (the review of PR #293).
+// Every call a job makes is simulated first, so a call the contract refuses (a Tax Vault piece too soon, nothing
+// waiting) is a reason in the run's summary, never gas.
+import { decodeErrorResult, keccak256, type Abi, type Account, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { and, eq } from "drizzle-orm";
 import { evmJobTransactions, type Db } from "@launchpad/db";
@@ -16,8 +16,20 @@ import { evmClient, nodeSaysRevert } from "./indexer";
 const LAND_TIMEOUT_MS = 30_000;
 /** The gas a call is sent with over the node's estimate, for a state that moves between the estimate and the block. */
 const GAS_MARGIN_PERCENT = 30n;
+/**
+ * How long a transaction whose nonce is used must stay unknown to the chain before it is recorded as dropped: a node
+ * behind the one that mined it, or a provider that failed the read, answers "not found" for a while; ten minutes of
+ * a chain that makes ten blocks a second is no lag.
+ */
+const DROP_AFTER_MS = 10 * 60_000;
+/** The base fee above which nothing is sent unless the deployment sets its own ceiling: 2 gwei. */
+const GAS_CEILING_DEFAULT = 2_000_000_000n;
+
+export const gasCeilingOf = (c: EvmChainConfig) => c.gasCeiling ?? GAS_CEILING_DEFAULT;
 
 export type Call = { to: Address; data: Hex; value?: bigint; gas?: bigint };
+/** How one waiting transaction stands after a settlement, with its receipt once it has one. */
+export type Settled = { hash: Hex; purpose: string; subject: string; status: "pending" | "landed" | "failed" | "dropped"; receipt?: TransactionReceipt };
 
 /** A call the contract refused when it was simulated, with the error it named: nothing was sent. */
 export class Refused extends Error {
@@ -25,6 +37,14 @@ export class Refused extends Error {
     super(reason);
   }
 }
+
+/** Whether viem's error says the node does not know the transaction: an answer, never a failed read. */
+const notFound = (e: unknown) => {
+  for (let x: unknown = e, i = 0; x && i < 12; x = (x as { cause?: unknown }).cause, i++) {
+    if (/^Transaction(Receipt)?NotFoundError$/.test(String((x as Error).name ?? ""))) return true;
+  }
+  return false;
+};
 
 export class EvmSender {
   readonly account: Account;
@@ -37,6 +57,13 @@ export class EvmSender {
 
   get address(): Address {
     return this.account.address;
+  }
+
+  /** The chain's base fee now, and whether it is above the deployment's ceiling: the Keeper sends nothing while it is. */
+  async gas() {
+    const block = await this.client.getBlock({ blockTag: "latest" });
+    const baseFee = block.baseFeePerGas ?? 0n;
+    return { baseFee, ceiling: gasCeilingOf(this.c), above: baseFee > gasCeilingOf(this.c) };
   }
 
   /** Whether a transaction for `purpose` on `subject` is still waiting to settle: the next one waits behind it. */
@@ -64,15 +91,18 @@ export class EvmSender {
   }
 
   /**
-   * Sends a call that `simulate` passed: signed here, written down with its hash, then sent, then waited for. `recorded`
-   * runs once the row is written and before anything is sent, for a job that marks its own rows with the hash (a
-   * rebate's). Answers the receipt, or null when it has not landed within the wait (the next run settles it).
+   * Sends a call that `simulate` passed: signed here, offering at most the deployment's gas ceiling, written down with
+   * its hash, then sent, then waited for. `recorded` runs once the row is written and before anything is sent, for a
+   * job that marks its own rows with the hash (a rebate's). Answers the receipt, or null when it has not landed within
+   * the wait. A send that fails leaves the row pending: the node may have taken it, and the settlement finds out which.
    */
   async send(purpose: string, subject: string, call: Call, gas: bigint, recorded?: (hash: Hex) => Promise<void>): Promise<TransactionReceipt | null> {
     const [nonce, fees] = await Promise.all([this.client.getTransactionCount({ address: this.address, blockTag: "pending" }), this.client.estimateFeesPerGas()]);
+    const ceiling = gasCeilingOf(this.c);
+    const maxFeePerGas = fees.maxFeePerGas > ceiling ? ceiling : fees.maxFeePerGas;
     const raw = await this.account.signTransaction!({
       type: "eip1559", chainId: this.c.profile.chainId, to: call.to, data: call.data, value: call.value ?? 0n, nonce,
-      gas: call.gas ?? (gas * (100n + GAS_MARGIN_PERCENT)) / 100n, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+      gas: call.gas ?? (gas * (100n + GAS_MARGIN_PERCENT)) / 100n, maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas > maxFeePerGas ? maxFeePerGas : fees.maxPriorityFeePerGas,
     });
     const hash = keccak256(raw);
     await this.db.insert(evmJobTransactions).values({ chain: this.c.chain, hash, job: this.job, purpose, subject, sender: this.address, nonce, raw });
@@ -80,11 +110,8 @@ export class EvmSender {
     try {
       await this.client.sendRawTransaction({ serializedTransaction: raw });
     } catch (e) {
-      // A node that already has it, or a nonce taken meanwhile: the settlement tells which.
-      if (!/already known|nonce too low|known transaction/i.test(String((e as Error).message))) {
-        await this.resolve(hash, "failed", withoutRpcUrl(e, this.c).message.split("\n")[0]!.slice(0, 400));
-        throw withoutRpcUrl(e, this.c);
-      }
+      // A node that already has it, or a nonce taken meanwhile, or a failure after the node took it: the settlement tells which.
+      if (!/already known|nonce too low|known transaction/i.test(String((e as Error).message))) throw withoutRpcUrl(e, this.c);
     }
     return this.land(hash);
   }
@@ -98,33 +125,48 @@ export class EvmSender {
   }
 
   /**
-   * Settles every transaction this sender left waiting (#254): landed or failed by its receipt; dropped when its nonce
-   * was taken by another; otherwise sent again as it was signed. Answers how each ended.
+   * Settles every transaction this sender left waiting (#254): landed or failed by its receipt; still pending while
+   * any read fails or the chain knows it; dropped only when its nonce is used and the chain has not known it for ten
+   * minutes; otherwise, its nonce free, sent again as it was signed. Answers how each stands.
    */
-  async settle(): Promise<{ hash: Hex; purpose: string; subject: string; status: "pending" | "landed" | "failed" | "dropped" }[]> {
+  async settle(): Promise<Settled[]> {
     const open = await this.db
       .select()
       .from(evmJobTransactions)
       .where(and(eq(evmJobTransactions.chain, this.c.chain), eq(evmJobTransactions.sender, this.address), eq(evmJobTransactions.status, "pending")));
-    const out = [];
+    const out: Settled[] = [];
     for (const t of open) {
       const hash = t.hash as Hex;
-      const receipt = await this.client.getTransactionReceipt({ hash }).catch(() => null);
+      const at = { hash, purpose: t.purpose, subject: t.subject };
+      const receipt = await this.client.getTransactionReceipt({ hash }).catch((e: unknown) => (notFound(e) ? null : undefined));
+      if (receipt === undefined) {
+        out.push({ ...at, status: "pending" });
+        continue;
+      }
       if (receipt) {
         const status = receipt.status === "success" ? "landed" : "failed";
         await this.resolve(hash, status, status === "failed" ? "reverted on-chain" : null, Number(receipt.blockNumber));
-        out.push({ hash, purpose: t.purpose, subject: t.subject, status } as const);
+        out.push({ ...at, status, receipt });
         continue;
       }
-      const used = await this.client.getTransactionCount({ address: this.address, blockTag: "latest" });
+      const known = await this.client.getTransaction({ hash }).catch((e: unknown) => (notFound(e) ? null : undefined));
+      const used = known === null ? await this.client.getTransactionCount({ address: this.address, blockTag: "latest" }).catch(() => undefined) : undefined;
+      if (known !== null || used === undefined) {
+        out.push({ ...at, status: "pending" });
+        continue;
+      }
       if (used > t.nonce) {
-        await this.resolve(hash, "dropped", `nonce ${t.nonce} was taken by another transaction`);
-        out.push({ hash, purpose: t.purpose, subject: t.subject, status: "dropped" } as const);
+        if (Date.now() - t.createdAt.getTime() < DROP_AFTER_MS) {
+          out.push({ ...at, status: "pending" });
+          continue;
+        }
+        await this.resolve(hash, "dropped", `nonce ${t.nonce} is used, and the chain has not known ${hash} for ten minutes`);
+        out.push({ ...at, status: "dropped" });
         continue;
       }
       await this.client.sendRawTransaction({ serializedTransaction: t.raw as Hex }).catch(() => undefined);
       const landed = await this.land(hash);
-      out.push({ hash, purpose: t.purpose, subject: t.subject, status: landed ? (landed.status === "success" ? "landed" : "failed") : "pending" } as const);
+      out.push(landed ? { ...at, status: landed.status === "success" ? "landed" : "failed", receipt: landed } : { ...at, status: "pending" });
     }
     return out;
   }

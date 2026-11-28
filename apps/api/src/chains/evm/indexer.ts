@@ -4,7 +4,7 @@ import {
 import { and, count, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
   checksum, decodeBurns, decodeGraduations, decodeLaunches, decodeTrades, EvmDecodeError, graduationQuote, NATIVE, poolsNamed, priceFromSqrtX96, priceFromStartTick, type ChainContracts,
-  type LaunchEvent, type PoolInfo,
+  stokerKeysAbi, type LaunchEvent, type PoolInfo,
 } from "@launchpad/evm";
 import type { IndexerReplay, ReplayIndexer } from "@launchpad/contract";
 import { chainCursors, evmQuoteAssets, graduations, indexerFailures, launches, launchMarkets, operatorAlerts, type Db } from "@launchpad/db";
@@ -187,6 +187,8 @@ type Session = {
   ceiling: number;
   clean: number;
   counts: { launched: number; traded: number; burned: number; graduated: number; recorded: number };
+  /** The Admin as the chain's StokerKeys names it now, read once a reading when a Payout Call needs it. */
+  admin?: Promise<Address>;
   resolved: number;
 };
 
@@ -396,8 +398,10 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   });
   // Behind is measured from the block the run aims for, the head less the finality depth: a run that reached it is not
   // behind at all, whatever time those depth blocks took to come (a quiet chain makes them slowly).
+  // A deployment with no block written yet is behind by the time since its first block (the review of PR #293).
   const aimTime = indexed >= target ? null : await s.timeOf(BigInt(target)).catch(() => s.head.time);
-  run.secondsBehind = indexed >= target ? 0 : indexedTime && aimTime ? Math.max(0, (aimTime.getTime() - indexedTime.getTime()) / 1000) : null;
+  const fromTime = indexedTime ?? (indexed >= target ? null : await s.timeOf(BigInt(c.fromBlock)).catch(() => null));
+  run.secondsBehind = indexed >= target ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
   await syncBehind(db, c, run.secondsBehind);
   if (!run.rateLimited) await refreshMultipliers(db, c, s.client).catch((e: unknown) => (isRateLimited(e) ? void (run.rateLimited = true) : Promise.reject(e)));
   if (hadFailures || run.skipped.length > 0) await syncAlert(db, c);
@@ -575,7 +579,7 @@ async function writeTransaction(s: Session, hash: Hex) {
   }
   // What the transaction paid, burned, added or handed on, and the tiers it raised, on the Ledger (#254).
   const books = new Map([...pools].map(([id, p]) => [id, { coin: p.coin, quote: p.quote, decimals: p.coinDecimals }]));
-  written.recorded += await writeBooks(db, c, contracts, receipt, blockTime, books);
+  written.recorded += await writeBooks(db, c, contracts, receipt, blockTime, books, () => (s.admin ??= client.readContract({ address: c.keys, abi: stokerKeysAbi, functionName: "admin" })));
   return written;
 }
 
@@ -707,7 +711,7 @@ async function writeTrades(db: Db, c: EvmChainConfig, receipt: TransactionReceip
  * A read that answers null when the contract refuses it or answers what cannot be read (it has no such function, or a
  * `bytes32` where a string is asked), and throws on anything else: a provider's failure is never a fact about the contract.
  */
-const unlessReverted = <T>(read: Promise<T>) => read.catch((e: unknown) => (isContractsAnswer(e) ? null : Promise.reject(e)));
+export const unlessReverted = <T>(read: Promise<T>) => read.catch((e: unknown) => (isContractsAnswer(e) ? null : Promise.reject(e)));
 
 /** The chain's row for a Quote Asset, read from its contract (or the chain's profile, for the native asset) the first time. */
 async function quoteAsset(db: Db, c: EvmChainConfig, client: PublicClient, address: Address) {

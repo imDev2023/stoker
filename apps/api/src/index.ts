@@ -372,7 +372,7 @@ app.post("/v1/operator/jobs/indexer", (c) => manualJob(c, "indexer", () => runIn
  * The EVM chains' jobs (#254), each run on every chain `EVM_DEPLOYMENTS` names: the Keeper's calls anyone may make, the
  * ladder key's tier raises, the chains' Volume Rebates and their Quote Assets' prices.
  */
-app.post("/v1/operator/jobs/keeper", (c) => manualJob(c, "keeper", () => runKeeper(c.env, c.get("db"))));
+app.post("/v1/operator/jobs/keeper", (c) => manualJob(c, "keeper", () => runKeeper(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-ladder", (c) => manualJob(c, "evm-ladder", () => runEvmLadder(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-rebates", (c) => manualJob(c, "evm-rebates", () => runEvmRebates(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-quotes", (c) => manualJob(c, "evm-quotes", () => runEvmQuotes(c.env, c.get("db"), quoteMarket(c.env))));
@@ -542,7 +542,7 @@ export default {
         await job(runJob(db, "reward-rounds", () => runRewardRounds({ db, cfg: config(env), operations: operationsKey(env) }), { exclusive: true }));
       // The Keeper's calls on each EVM chain (#254), after Solana's jobs: the Destinations' earnings, the Payout Calls
       // and the Tax Vault's pieces, which take one piece a pool a minute at most.
-      if (run(CRONS.rewardRounds) && env.EVM_DEPLOYMENTS) await job(runJob(db, "keeper", () => runKeeper(env, db), { exclusive: true }));
+      if (run(CRONS.rewardRounds) && env.EVM_DEPLOYMENTS) await job(runJob(db, "keeper", () => runKeeper(env, config(env), db), { exclusive: true }));
       // Posts on X naming the coins that traded lately (#160, ADR 0018), on the same ten-minute clock: a paid search per
       // coin, so it runs only once the owner has set the key, and never on a stack without one.
       if (run(CRONS.rewardRounds) && env.TWITTERAPI_API_KEY)

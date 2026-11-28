@@ -16,6 +16,18 @@ CREATE TABLE "evm_job_transactions" (
 );
 --> statement-breakpoint
 ALTER TABLE "evm_job_transactions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "evm_payment_refusals" (
+	"chain" text NOT NULL,
+	"purpose" text NOT NULL,
+	"owner" text NOT NULL,
+	"asset" text NOT NULL,
+	"refusals" integer DEFAULT 1 NOT NULL,
+	"last_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"next_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "evm_payment_refusals_chain_purpose_owner_asset_pk" PRIMARY KEY("chain","purpose","owner","asset")
+);
+--> statement-breakpoint
+ALTER TABLE "evm_payment_refusals" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "evm_rebate_weeks" (
 	"chain" text NOT NULL,
 	"week_start" timestamp with time zone NOT NULL,

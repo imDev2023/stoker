@@ -8,7 +8,7 @@ import { and, desc, eq, gte, inArray, lt, notInArray, or, sql } from "drizzle-or
 import type { Address, Hex } from "viem";
 import { BUDGET_TOTAL_BPS } from "@launchpad/contract";
 import { NATIVE, stokerKeysAbi } from "@launchpad/evm";
-import { evmJobTransactions, evmRebates, evmRebateWeeks, launches, ledgerEntries, trades, type Db } from "@launchpad/db";
+import { chainCursors, evmJobTransactions, evmRebates, evmRebateWeeks, launches, ledgerEntries, trades, type Db } from "@launchpad/db";
 import type { Bindings, Config } from "../../env";
 import { budgets, budgetVersions, split } from "../../fees/budget";
 import { allPrices, evmRawFor, priceKey, worthOn, type QuotePrice } from "../../fees/value";
@@ -16,7 +16,9 @@ import { dueWeeks, earningSpans, weekIndex, weekStart } from "../../rebates/engi
 import { ourAddresses, type EvmChainConfig } from "./config";
 import { evmClient } from "./indexer";
 import { keeperMinBalanceOf, perChain } from "./keeper";
-import { EvmSender } from "./sender";
+import { refused, resting } from "./refusals";
+import { EvmSender, Refused } from "./sender";
+import { withLease } from "../../jobs";
 
 /** Weeks settled per run, as on Solana: one in the ordinary course, more after the job has been down. */
 const WEEKS_PER_RUN = 8;
@@ -50,7 +52,13 @@ async function rebateChain(db: Db, cfg: Config, c: EvmChainConfig, now: Date): P
   // The platform's own wallets earn nothing, as on Solana: our contracts, the Admin and the Keeper.
   const admin = await client.readContract({ address: c.keys, abi: stokerKeysAbi, functionName: "admin" });
   const excluded = [...ourAddresses(c), admin.toLowerCase(), ...(sender ? [sender.address.toLowerCase()] : [])];
+  // A week is settled once the chain's Indexer has read through its end, never from part of its trades (the review of PR #293).
+  const [cursor] = await db.select({ time: chainCursors.indexedBlockTime }).from(chainCursors).where(and(eq(chainCursors.chain, c.chain), eq(chainCursors.factory, c.factory))).limit(1);
   for (const index of due) {
+    if (!cursor?.time || cursor.time.getTime() < weekStart(index, weekMs) + weekMs) {
+      run.waits.push(`week ${new Date(weekStart(index, weekMs)).toISOString()} waits for the chain's Indexer, which has read to ${cursor?.time?.toISOString() ?? "no block yet"}`);
+      break;
+    }
     const prices = await allPrices(db);
     const native = prices.get(priceKey(c.chain, NATIVE));
     if (!native) {
@@ -63,7 +71,8 @@ async function rebateChain(db: Db, cfg: Config, c: EvmChainConfig, now: Date): P
     run.waits.push(`no Keeper key: the secret ${c.chain.toUpperCase()}_KEEPER_KEY is not set, so nothing is paid`);
     return run;
   }
-  await pay(db, cfg, c, sender, run);
+  // The Keeper's key pays here too: never beside a Keeper run, whose nonces it would race.
+  if (!(await withLease(db, "keeper", () => pay(db, cfg, c, sender, run)))) run.waits.push("the Keeper is running: payments wait for the next run");
   return run;
 }
 
@@ -137,8 +146,13 @@ async function pay(db: Db, cfg: Config, c: EvmChainConfig, sender: EvmSender, ru
     .having(sql`${total} >= ${least.toString()}::numeric`)
     .orderBy(desc(total))
     .limit(MAX_PAYMENTS);
+  const rest = await resting(db, c, "rebate", NATIVE);
   let balance = await sender.client.getBalance({ address: sender.address });
   for (const d of due) {
+    if (rest.has(d.wallet.toLowerCase())) {
+      run.waits.push(`${d.wallet} refused its rebate before and rests`);
+      continue;
+    }
     const amount = BigInt(d.amount);
     if (balance - amount < keeperMinBalanceOf(c)) {
       run.waits.push(`the Keeper holds ${balance}, too little to pay ${d.wallet} ${amount} and keep its least`);
@@ -146,7 +160,17 @@ async function pay(db: Db, cfg: Config, c: EvmChainConfig, sender: EvmSender, ru
     }
     const call = { to: d.wallet as Address, data: "0x" as Hex, value: amount };
     const mine = and(eq(evmRebates.chain, c.chain), eq(evmRebates.wallet, d.wallet), eq(evmRebates.status, "waiting"));
-    const receipt = await sender.send("rebate", d.wallet, call, await sender.simulate(call, []), async (hash) => {
+    // A wallet whose code refuses ether is skipped and rests, and the wallets after it are paid (the review of PR #293).
+    let estimate: bigint;
+    try {
+      estimate = await sender.simulate(call, []);
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e;
+      await refused(db, c, "rebate", d.wallet, NATIVE);
+      run.waits.push(`${d.wallet} refused its rebate (${e.reason}): it rests and stays owed`);
+      continue;
+    }
+    const receipt = await sender.send("rebate", d.wallet, call, estimate, async (hash) => {
       await db.update(evmRebates).set({ status: "sending", transaction: hash }).where(mine);
     });
     if (receipt) await settleOne(db, c, sender, receipt.transactionHash, receipt.status === "success" ? "landed" : "failed");

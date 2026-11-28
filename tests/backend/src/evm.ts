@@ -295,8 +295,9 @@ export async function runApiJob(job: string, apiUrl = env().apiUrl) {
 }
 
 /**
- * Runs the Keeper (#254) as its cron does. It decides on the chain's `safe` block, which anvil answers 32 blocks behind
- * its head, so the fork first mines past it, as the chain would in seconds; then the Indexer reads what it sent.
+ * Runs the Keeper (#254) as its cron does, then the Indexer, which reads what it sent. The Keeper reads the latest
+ * block; the fork first mines past anvil's `safe` block (32 behind its head) all the same, so a Volume Rebate run after
+ * it sees the same chain.
  */
 export async function runKeeper(apiUrl = env().apiUrl) {
   await clients().test.mine({ blocks: 40 });

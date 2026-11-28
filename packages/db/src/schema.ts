@@ -1220,6 +1220,27 @@ export const evmJobTransactions = pgTable(
 ).enableRLS();
 
 /**
+ * An owner a job's payment was refused for on an EVM chain (#254, the review of PR #293): a Payout Call's Credit the
+ * asset refused (`CreditRefused`), or a Volume Rebate the wallet's code refused. The Keeper leaves the owner out until
+ * `next_at`, each refusal doubling the wait (an hour, then two, up to a week), so an address that refuses for good costs
+ * a transaction now and then, never one a run; a payment that reaches it clears the row.
+ */
+export const evmPaymentRefusals = pgTable(
+  "evm_payment_refusals",
+  {
+    chain: text("chain").notNull(),
+    /** `payout` or `rebate`. */
+    purpose: text("purpose").notNull(),
+    owner: text("owner").notNull(),
+    asset: text("asset").notNull(),
+    refusals: integer("refusals").notNull().default(1),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+    nextAt: timestamp("next_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.purpose, t.owner, t.asset] })],
+).enableRLS();
+
+/**
  * Rebate Weeks on an EVM chain (#254, ADR 0021): as Solana's `rebate_weeks`, one row per chain and week settled, from
  * that chain's trades and the `rebates` row's budget on that chain. The pot is valued in lamports as everything in the
  * Budget Table is, and each rebate is paid in the chain's native asset at `price_sol`, the price at the settlement.
