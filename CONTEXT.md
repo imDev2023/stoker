@@ -356,7 +356,8 @@ The one value posted to the Distributor that fixes every holder's share of a Rew
 _Avoid_: Snapshot (that is the round's reading), proof, epoch root
 
 **Round Delay**:
-The 24 hours after a Round Root is posted during which it pays nothing and can be cancelled.
+The time after a Round Root is posted during which it pays nothing and can be cancelled: 24 hours on every live chain.
+It is fixed in each deployment's Distributor, and a testnet's may be a few minutes (ADR 0029's note of 2026-11-28).
 _Avoid_: Timelock, vesting, claim window
 
 **Guard**:

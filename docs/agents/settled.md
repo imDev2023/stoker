@@ -153,7 +153,8 @@ The glossary's "On EVM chains" section has the terms.
   Switzerland joins the disclaimer's list when the EVM version goes live; nothing is withheld (ADR 0014 stands).
   USDG and ETH are researched before either is listed.
 - Holder Rewards by Round Root (ADR 0029): the Reward Engine computes each round off-chain with Holding Weight as on Solana and the round key posts its Round Root to the Distributor, which never pays more than that coin's tax.
-  A root pays nothing for 24 hours (the Round Delay); the API recomputes it and raises an alarm, and the Guard, a cold power of the Admin's, can cancel it and can never post one.
+  A root pays nothing for the Round Delay, 24 hours on every live chain; the API recomputes it and raises an alarm, and the Guard, a cold power of the Admin's, can cancel it and can never post one.
+  Since 2026-11-28 (owner; ADR 0029's note, #251) the delay is a setting of each deployment, fixed in the Distributor's constructor: a testnet's may be a few minutes, so a rehearsal does not wait a day, and the deployment's gate holds every live chain to the 24 hours before anything is sent.
   One claim model on every chain, Ethereum included: the Keeper pushes each payment on its own while gas is under a ceiling, and anyone may claim for a holder, paid to the holder.
   The tax is collected in the Quote Asset on EVM, so a Payout Asset of the Quote Asset needs no sale and a Payout Asset of the coin is a capped buy through the Tax Vault.
 - Keys, custody and no audit (ADR 0030): no proxy, no upgrade, no pause; no key of ours reaches a coin's liquidity, a Credit or a Creator Lock, and losing every key never stops trading.

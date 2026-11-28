@@ -36,6 +36,7 @@ Every figure of the deployment is in `contracts/script/config/robinhood.json`, a
 The owner writes one value there: `admin`, the hardware wallet's address, read off the device's own screen and compared character by character.
 While it is the zero address the deployment refuses to run.
 The figures the ADRs fix (the Platform Fee of 100 basis points, the Creator Ladder's 5000, 6000 and 7000, a piece of 50) are also in `contracts/script/config/decided.json`, and the check refuses a deployment that carries another, whatever the chain's file says.
+The Round Delay is a setting of the file too (`roundDelay`, in seconds): mainnet's is 24 hours, 86400, as every live chain's is, and the gate refuses a live chain's deployment with any other before anything is sent, whatever the file says; only a testnet's file, which does not say `"live": true`, may carry a shorter one, so a rehearsal does not wait a day (owner, 2026-11-28; ADR 0029).
 The Opening Value and the Graduation multiple are not here: they are each Listing's, written by the Admin in step 6.
 
 ## 3. The command
@@ -52,7 +53,7 @@ The second sends eight transactions from the deployer, in the one order that wor
 
 1. `StokerKeys`, with the Admin's address.
 2. `QuoteRegistry`, with the keys and the tick spacing.
-3. `Distributor`, for the Tax Vault's future address.
+3. `Distributor`, for the Tax Vault's future address and with the Round Delay.
 4. `TaxVault`, for the factory's future address and with the Distributor's.
 5. `StokerFactory`, which deploys `StokerHook` at a salt mined so its address carries exactly its permission bits.
 6. `BurnDestination`, `LiquidityDestination` and `HoldersDestination`, each with the hook's address.
@@ -77,7 +78,7 @@ script/deploy.sh robinhood check keys
 | `distributor.taxVault()` is the Tax Vault; `taxVault.distributor()` and `taxVault.factory()` are the real ones; the hook, the factory and the three Destinations each name the others. | The Distributor is made for an address computed ahead, which no constructor checks; a Destination serves one hook, and earnings sent to another deployment's are stranded. |
 | The Admin is the settings file's address, has no code, is not the deployer, and nobody waits to take its place. | A mistyped Admin can never be replaced. |
 | The round key, the ladder key and the Keeper are not the Admin, not each other and not the deployer; with `keys`, all three are held. | The contracts refuse the Admin's own raise and post; the check keeps every role apart. |
-| Every setting is the chain file's; the Platform Fee, the three shares and `pieceBps` are the decided figures; the Round Delay is 24 hours and the Graduation Hold one hour. | Each is fixed for good at deployment; a piece of 100 would move a price about as much as a round trip costs. |
+| Every setting is the chain file's, the Round Delay among them; the Platform Fee, the three shares and `pieceBps` are the decided figures; on a live chain the Round Delay is the decided 24 hours whatever the file says; the Graduation Hold is one hour. | Each is fixed for good at deployment; a piece of 100 would move a price about as much as a round trip costs, and a Round Delay of minutes would leave the Guard no time to cancel a false Round Root. |
 | The hook's address carries exactly the eight permission bits it reports, and is the address this build's hook creation code gives at the mined salt. | A CREATE2 address commits to its code. |
 | Seven runtimes are byte for byte this build's (keys, registry, Distributor, Tax Vault, the three Destinations). | Each is redeployed inside the check's simulation and compared by code hash. |
 

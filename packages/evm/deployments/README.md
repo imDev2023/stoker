@@ -23,7 +23,7 @@ When the API's shape grows, `contracts/script/deploy.sh <chain> record` writes a
 | `contracts` | The nine addresses: `keys`, `registry`, `distributor`, `taxVault`, `factory`, `hook`, `burnDestination`, `liquidityDestination`, `holdersDestination`. |
 | `transactions` | For each of the nine, the transaction that created it and its block. The hook is created by the factory's. |
 | `hookSalt` | The CREATE2 salt the factory deployed the hook at; with it, anyone can recompute the hook's address from its creation code. |
-| `settings` | Every figure the set was deployed with. A Launch's opening figures are not here: they are each Listing's, read from the registry. |
+| `settings` | Every figure the set was deployed with, the Distributor's Round Delay among them from the second testnet set on (`roundDelay`, in seconds; the first set had 24 hours in its source). A Launch's opening figures are not here: they are each Listing's, read from the registry. |
 | `evmDeployment` | The same addresses in the shape the API takes in `EVM_DEPLOYMENTS` (`EvmDeployment` in `../src/chains.ts`): the chain, `factory`, `hook`, `registry`, `keys`, `taxVault`, `distributor`, `fromBlock`, and `destinations` with the `holders`, `burn` and `liquidity` Destinations' addresses, which the API requires since #254. |
 
 The launch form offers a Creator Earnings Destination of the burn, the liquidity or the holders only by the three addresses in `contracts` of the chain's own file.
