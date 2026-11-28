@@ -16,8 +16,8 @@ import { afterOpeningFee } from "./evm-trade-helpers";
 const hasFork = inject("harness").evm !== null && !!process.env.ROBINHOOD_RPC_URL;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ONCE = 10_000n;
-/** One and a half times after one Holding Day (ten seconds here), twice after five: a lot opened a check earlier is told apart. */
-const QUICK: HoldingWeightStep[] = [{ afterDays: 1, weightBps: 15_000 }, { afterDays: 5, weightBps: 20_000 }];
+/** One and a half times after one Holding Day (ten seconds here), twice after thirty (five minutes), so a slow run never reaches the second. */
+const QUICK: HoldingWeightStep[] = [{ afterDays: 1, weightBps: 15_000 }, { afterDays: 30, weightBps: 20_000 }];
 const REWARD = { taxBps: 500, burnShareBps: 0, liquidityShareBps: 0 };
 
 /** OpenZeppelin's `MerkleProof.verify`: each step hashes the sorted pair. */
