@@ -102,8 +102,9 @@ describe.skipIf(!hasFork)("EVM chain: the Reward Engine with Round Roots, on a s
       expect(round).toMatchObject({ chain: "robinhood", coin: coin.coin, source: "tax", round: first, status: "delay", verdict: "matches", asset: { address: NATIVE } });
       // Solana's arithmetic on the chain's own balances at the snapshot: Alice's coins are more than a Holding Day old and
       // count one and a half times, Bob's are new and count once; each share is pot * weighted / total, rounded down.
-      const block = BigInt(round.snapshotBlock!);
-      const held = async (w: Address) => clients().public.readContract({ address: coin.coin, abi: erc20Abi, functionName: "balanceOf", args: [w], blockNumber: block });
+      // Neither has moved a coin since the snapshot, so what each holds now is what it held then (the stack's anvil keeps
+      // no state of old blocks to read).
+      const held = (w: Address) => coinsOf(coin, w);
       const [a, b] = [await held(alice.address), await held(bob.address)];
       const weighted = { [alice.address]: (a * 15_000n), [bob.address]: (b * ONCE) };
       const total = weighted[alice.address]! + weighted[bob.address]!;
