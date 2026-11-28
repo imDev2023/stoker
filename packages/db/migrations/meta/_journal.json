@@ -267,6 +267,13 @@
       "when": 1795879517941,
       "tag": "0037_evm_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795888819839,
+      "tag": "0038_evm_rewards",
+      "breakpoints": true
     }
   ]
 }

@@ -7,11 +7,12 @@ import {
   stokerKeysAbi, type LaunchEvent, type PoolInfo,
 } from "@launchpad/evm";
 import type { IndexerReplay, ReplayIndexer } from "@launchpad/contract";
-import { chainCursors, evmQuoteAssets, graduations, indexerFailures, launches, launchMarkets, operatorAlerts, type Db } from "@launchpad/db";
+import { chainCursors, evmQuoteAssets, evmTransfers, graduations, indexerFailures, launches, launchMarkets, operatorAlerts, type Db } from "@launchpad/db";
 import { insertTrade, openMarket } from "../../market";
 import { writeBooks } from "./books";
 import { preparedColumns } from "../../evm/prepared";
 import { withoutRpcUrl, type EvmChainConfig } from "./config";
+import { verifyRoots, writeDistributorEvents } from "./roots";
 
 /** ERC-8056's one required read (the knowledge base's `09-eip-8056.md`): a Stock Token's multiplier in force, 18 decimals. */
 const scaledUiAbi = parseAbi(["function uiMultiplier() view returns (uint256)"]);
@@ -190,6 +191,11 @@ type Session = {
   counts: { launched: number; traded: number; burned: number; graduated: number; recorded: number };
   /** The Admin as the chain's StokerKeys names it now, read once a reading when a Payout Call needs it. */
   admin?: Promise<Address>;
+  /**
+   * The coins whose every `Transfer` is read (#255), lower-cased, in the order they became known: those that can have a
+   * Reward Round, a Reward Launch's or one whose earnings go to its holders, so their holders' balances are indexed.
+   */
+  tracked: Set<string>;
   resolved: number;
 };
 
@@ -204,7 +210,13 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
   const ceiling = c.logBlockRange ?? c.profile.logBlockRange;
   const remembered = cursor?.logBlockRangeSetting === ceiling ? cursor : null;
   const open = await db.select().from(indexerFailures).where(and(eq(indexerFailures.chain, c.chain), eq(indexerFailures.factory, c.factory), isNull(indexerFailures.resolvedAt)));
+  const tracked = await db
+    .select({ mint: launches.mint })
+    .from(launches)
+    .where(and(eq(launches.chain, c.chain), eq(launches.factory, c.factory), sql`(${launches.taxKind} = 'reward' or ${launches.earningsDestination} = 'holders')`))
+    .orderBy(launches.createdSlot);
   return {
+    tracked: new Set(tracked.map((t) => t.mint.toLowerCase())),
     db, c, client, requests, started, head: { number: head.number, time: times.get(head.number)! }, cursor,
     contracts: contractsOf(c),
     pools: new Map(), notOurs: new Set(),
@@ -247,7 +259,7 @@ async function scan(
     const end = Math.min(to, start + s.range - 1);
     let logs;
     try {
-      logs = await s.client.getLogs({ address: [s.c.factory, s.c.hook, s.c.taxVault, ...(s.contracts.destinations ?? [])], fromBlock: BigInt(start), toBlock: BigInt(end) });
+      logs = await s.client.getLogs({ address: [s.c.factory, s.c.hook, s.c.taxVault, s.c.distributor, ...(s.contracts.destinations ?? []), ...([...s.tracked] as Address[])], fromBlock: BigInt(start), toBlock: BigInt(end) });
     } catch (e) {
       if (isRateLimited(e)) return { through, stopped: "rate limit" };
       if (s.range > 1 && isRangeRefused(e)) {
@@ -263,11 +275,31 @@ async function scan(
       const hashes = byBlock.get(Number(l.blockNumber)) ?? [];
       if (!hashes.includes(l.transactionHash!)) byBlock.set(Number(l.blockNumber), [...hashes, l.transactionHash!]);
     }
-    for (const [block, hashes] of byBlock) {
+    let blocks = [...byBlock.keys()];
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i]!;
+      const hashes = byBlock.get(block)!;
       if (s.blocks > 0 && spent(s)) return { through: Math.max(through, block - 1), stopped: "budget" };
+      const known = s.tracked.size;
       for (const hash of hashes) {
         const stop = await write(hash, block);
         if (stop) return { through: Math.max(through, block - 1), stopped: stop };
+      }
+      // A coin launched in this block whose transfers are read (#255) was not asked for in this range: its logs in the
+      // rest of the range are read now, before this block counts as read, so no balance misses a transfer.
+      if (s.tracked.size > known && block < end) {
+        let more;
+        try {
+          more = await s.client.getLogs({ address: [...s.tracked].slice(known) as Address[], fromBlock: BigInt(block + 1), toBlock: BigInt(end) });
+        } catch (e) {
+          if (isRateLimited(e)) return { through: Math.max(through, block - 1), stopped: "rate limit" };
+          throw e;
+        }
+        for (const l of more) {
+          const at = byBlock.get(Number(l.blockNumber)) ?? [];
+          if (!at.includes(l.transactionHash!)) byBlock.set(Number(l.blockNumber), [...at, l.transactionHash!]);
+        }
+        blocks = [...byBlock.keys()].sort((a, b) => a - b);
       }
       s.blocks++;
       through = block;
@@ -404,6 +436,8 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   const fromTime = indexedTime ?? (indexed >= target ? null : await s.timeOf(BigInt(c.fromBlock)).catch(() => null));
   run.secondsBehind = indexed >= target ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
   await syncBehind(db, c, run.secondsBehind);
+  // Every Round Root the run met is recomputed from the index it has just written (#255, ADR 0029).
+  await verifyRoots(db, c);
   if (!run.rateLimited) await refreshMultipliers(db, c, s.client).catch((e: unknown) => (isRateLimited(e) ? void (run.rateLimited = true) : Promise.reject(e)));
   if (hadFailures || run.skipped.length > 0) await syncAlert(db, c);
   run.requests = s.requests.made;
@@ -552,7 +586,12 @@ async function writeTransaction(s: Session, hash: Hex) {
   const receipt = await client.getTransactionReceipt({ hash });
   if (receipt.status !== "success") return written;
   const blockTime = await s.timeOf(receipt.blockNumber);
-  for (const e of decodeLaunches(receipt.logs, contracts)) written.launched += await writeLaunch(db, c, client, e, receipt, blockTime, pools);
+  for (const e of decodeLaunches(receipt.logs, contracts)) {
+    written.launched += await writeLaunch(db, c, client, e, receipt, blockTime, pools);
+    // A coin that can have a Reward Round has its holders' balances indexed from its first transfer (#255).
+    if (e.launchType === "reward" || destinationKind(c, e.creatorDestination) === "holders") s.tracked.add(e.coin.toLowerCase());
+  }
+  await writeTransfers(s, receipt);
   // The pools this transaction names that are this deployment's, the ones just launched among them.
   await knowPools(s, poolsNamed(receipt.logs, contracts));
   written.traded += await writeTrades(db, c, receipt, blockTime, contracts, pools);
@@ -581,6 +620,8 @@ async function writeTransaction(s: Session, hash: Hex) {
   // What the transaction paid, burned, added or handed on, and the tiers it raised, on the Ledger (#254).
   const books = new Map([...pools].map(([id, p]) => [id, { coin: p.coin, quote: p.quote, decimals: p.coinDecimals }]));
   written.recorded += await writeBooks(db, c, contracts, receipt, blockTime, books, () => (s.admin ??= client.readContract({ address: c.keys, abi: stokerKeysAbi, functionName: "admin" })));
+  // The Distributor's roots and claims (#255): each posted root is checked against the index at the end of the run.
+  written.recorded += await writeDistributorEvents(db, c, receipt, blockTime);
   return written;
 }
 
@@ -642,6 +683,15 @@ async function writeLaunch(db: Db, c: EvmChainConfig, client: PublicClient, e: L
     pools.set(e.poolId, { poolId: e.poolId, coin: e.coin, quote: e.quote, quoteIsCurrency0: e.quoteIsCurrency0, coinDecimals: decimals, quoteDecimals: quote.decimals, price: start });
   }
   return inserted.length;
+}
+
+/** The receipt's transfers of the coins whose balances are indexed (#255), each written once by its transaction and log. */
+async function writeTransfers(s: Session, receipt: TransactionReceipt) {
+  const rows = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs.filter((l) => s.tracked.has(l.address.toLowerCase())) }).map((t) => ({
+    chain: s.c.chain, transaction: receipt.transactionHash, logIndex: t.logIndex!, coin: checksum(t.address), block: Number(receipt.blockNumber), from: checksum(t.args.from), to: checksum(t.args.to),
+    amount: t.args.value.toString(),
+  }));
+  if (rows.length) await s.db.insert(evmTransfers).values(rows).onConflictDoNothing();
 }
 
 /** Which Creator Earnings Destination a Launch names (ADR 0011, #248): one of the deployment's three contracts, or a wallet. */

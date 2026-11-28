@@ -210,7 +210,7 @@ describe.skipIf(!hasEvm)("EVM chain: revenue, the Platform Net and the keys", ()
     const chain = page.chains.find((c) => c.chain === "robinhood")!;
     const role = (r: string) => chain.keys.find((k) => k.role === r)!;
     expect(role("admin")).toMatchObject({ address: e.admin.address, heldByApi: false });
-    expect(role("round_key")).toMatchObject({ address: e.serverKeys.round.address, heldByApi: false });
+    expect(role("round_key")).toMatchObject({ address: e.serverKeys.round.address, heldByApi: true });
     expect(role("ladder_key")).toMatchObject({ address: e.serverKeys.ladder.address, heldByApi: true });
     expect(role("keeper")).toMatchObject({ address: e.serverKeys.keeper.address, heldByApi: true });
     for (const k of chain.keys) expect(k.can.length * k.cannot.length, k.role).toBeGreaterThan(0);

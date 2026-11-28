@@ -6,20 +6,25 @@
 // What it spends is bounded (the review of PR #293): nothing is sent while the chain's base fee is above the
 // deployment's ceiling, nothing for less than the least worth, no Payout Call in an asset whose issuer has paused it,
 // and an owner that refused its Credit rests from the Payout Calls for a wait that doubles with each refusal.
-import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
-import { and, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
-import { burnDestinationAbi, NATIVE, quoteRegistryAbi, stokerHookAbi, stokerKeysAbi, taxVaultAbi } from "@launchpad/evm";
-import { launches, operatorAlerts, trades, type Db } from "@launchpad/db";
+import { encodeFunctionData, parseAbi, type Address, type Hex, type TransactionReceipt } from "viem";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { burnDestinationAbi, distributorAbi, NATIVE, quoteRegistryAbi, stokerHookAbi, stokerKeysAbi, taxVaultAbi } from "@launchpad/evm";
+import { evmPostedRoots, evmRoundClaims, evmRounds, launches, operatorAlerts, trades, type Db } from "@launchpad/db";
 import type { Bindings, Config } from "../../env";
 import { allPrices, worthOn, type QuotePrice } from "../../fees/value";
 import { JobFailure } from "../../jobs";
 import { evmChains, ourAddresses, withoutRpcUrl, type EvmChainConfig } from "./config";
 import { unlessReverted } from "./indexer";
 import { notePayout, resting } from "./refusals";
+import { roundTree } from "./merkle";
+import { noteClaims } from "./roots";
 import { EvmSender, Refused, type Call } from "./sender";
 
 /** Owners one Payout Call pays: each is a transfer, and a call stays far under a block's gas. */
 const PAYOUT_BATCH = 50;
+/** Holders' claims one Distributor call pays (#255), and the claims one run sends at most. */
+const CLAIM_BATCH = 50;
+const MAX_CLAIMS = 500;
 /** The owners whose Credits one run reads, per asset: the Admin first, the rest in a new order every run. */
 const MAX_OWNERS_READ = 400;
 /** Coins whose Tax Vault books one run reads: those that traded, the latest to trade first. */
@@ -59,6 +64,10 @@ export type KeeperRun = {
   waits: string[];
   /** Owners left out of this run's Payout Calls after refusing their Credit, until their wait is over. */
   resting: string[];
+  /** Holders' parts handed from the Tax Vault to the Distributor, and coins bought for holders paid in the coin (#255). */
+  holders: { coin: string; call: "passHoldersPart" | "buyForHolders"; hash: Hex }[];
+  /** Holders' claims pushed after each round's Round Delay (#255, ADR 0029), a batch a transaction. */
+  claimed: { round: number; holders: number; hash: Hex }[];
 };
 
 /** The pool key of one of our coins: its currencies in order, no LP fee, the registry's spacing and our hook (ADR 0025). */
@@ -106,6 +115,7 @@ export const runKeeper = (env: Bindings, cfg: Config, db: Db) => perChain(env, (
 async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<KeeperRun> {
   const run: KeeperRun = {
     chain: c.chain, skipped: null, keeper: null, balance: null, settled: [], applied: [], paid: [], support: [], burned: [], refused: [], waiting: [], waits: [], resting: [],
+    holders: [], claimed: [],
   };
   if (!c.keeperKey) return { ...run, skipped: `no Keeper key: the secret ${c.chain.toUpperCase()}_KEEPER_KEY is not set` };
   const sender = new EvmSender(db, c, c.keeperKey, "keeper");
@@ -114,6 +124,7 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
   const settled = await sender.settle();
   run.settled = settled.map((t) => ({ hash: t.hash, purpose: t.purpose, status: t.status }));
   for (const t of settled) if (t.purpose === "payout" && t.receipt) await notePayout(db, c, t.receipt);
+  for (const t of settled) if (t.purpose === "claim" && t.receipt) await noteClaims(db, c, client, t.receipt);
   const balance = await client.getBalance({ address: sender.address });
   run.balance = balance.toString();
   await syncKeeperLow(db, c, sender.address, balance);
@@ -134,13 +145,14 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
   const worth = (asset: string, amount: bigint) => amount > 0n && (worthOrNull(c, asset, amount, prices) ?? least) >= least;
 
   /** Simulates and sends one call, recording what became of it. */
-  const make = async (purpose: string, subject: string, call: Call, abi: Parameters<EvmSender["simulate"]>[1], done: (hash: Hex) => void, extraGas = 0n) => {
+  const make = async (purpose: string, subject: string, call: Call, abi: Parameters<EvmSender["simulate"]>[1], done: (hash: Hex, receipt: TransactionReceipt) => unknown, extraGas = 0n) => {
     if (await sender.waiting(purpose, subject)) return void run.waiting.push({ call: purpose, subject });
     try {
       const estimate = await sender.simulate(call, abi);
       const receipt = await sender.send(purpose, subject, extraGas ? { ...call, gas: estimate + extraGas } : call, estimate);
       if (receipt && purpose === "payout") await notePayout(db, c, receipt);
-      if (receipt?.status === "success") done(receipt.transactionHash);
+      if (receipt && purpose === "claim") await noteClaims(db, c, client, receipt);
+      if (receipt?.status === "success") await done(receipt.transactionHash, receipt);
       else if (receipt) run.refused.push({ call: purpose, subject, reason: `reverted on-chain in ${receipt.transactionHash}` });
       else run.waiting.push({ call: purpose, subject });
     } catch (e) {
@@ -201,7 +213,7 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
   // 3. The Tax Vault's calls (ADR 0025, #271): a piece of Support Liquidity and a piece of the burn per coin and run.
   for (const l of await vaultCoins(db, c)) {
     const key = poolKeyOf(c, l, tickSpacing);
-    const [[burnPart, supportPart], [burnFunded, supportFunded]] = await Promise.all([
+    const [[burnPart, supportPart, holdersPart], [burnFunded, supportFunded]] = await Promise.all([
       client.readContract({ address: c.taxVault, abi: taxVaultAbi, functionName: "waiting", args: [key], blockTag }),
       client.readContract({ address: c.taxVault, abi: taxVaultAbi, functionName: "fundedWaiting", args: [key], blockTag }),
     ]);
@@ -218,6 +230,61 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
         await make("burn", l.mint, { to: c.taxVault, data: encodeFunctionData({ abi: taxVaultAbi, functionName: "burn", args: [key] }) }, taxVaultAbi, (hash) =>
           run.burned.push({ coin: l.mint, hash }));
       }
+    }
+    // A Reward Launch's holders' part (ADR 0029, #255): handed to the Distributor as it is when the Payout Asset is the
+    // Quote Asset; spent in capped buys of the coin when it is the coin, and the coins bought handed on.
+    if (l.taxKind !== "reward") continue;
+    const hand = { to: c.taxVault, data: encodeFunctionData({ abi: taxVaultAbi, functionName: "passHoldersPart", args: [key] }) };
+    if (l.payout === "coin") {
+      if (holdersPart > 0n) {
+        if (!worth(l.quoteMint, holdersPart)) below.push(`holders' buy ${l.mint}`);
+        else {
+          await make("holders-buy", l.mint, { to: c.taxVault, data: encodeFunctionData({ abi: taxVaultAbi, functionName: "buyForHolders", args: [key] }) }, taxVaultAbi, (hash) =>
+            run.holders.push({ coin: l.mint, call: "buyForHolders", hash }));
+        }
+      }
+      const bought = (await client.readContract({ address: c.taxVault, abi: taxVaultAbi, functionName: "waiting", args: [key], blockTag }))[3];
+      if (bought > 0n) await make("holders", l.mint, hand, taxVaultAbi, (hash) => run.holders.push({ coin: l.mint, call: "passHoldersPart", hash }));
+    } else if (holdersPart > 0n) {
+      if (!worth(l.quoteMint, holdersPart)) below.push(`holders ${l.mint}`);
+      else await make("holders", l.mint, hand, taxVaultAbi, (hash) => run.holders.push({ coin: l.mint, call: "passHoldersPart", hash }));
+    }
+  }
+
+  // 4. The holders' claims of every round past its Round Delay (ADR 0029, #255), each round's in batches: only a root
+  // the index reproduced and nobody cancelled is paid, and each holder's payment in a batch is made on its own, so one
+  // the asset refuses waits for its own retry and stops nobody. A holder may always claim for themselves.
+  const chainNow = new Date(Number((await client.getBlock({ blockTag: "latest" })).timestamp) * 1000);
+  const due = await db
+    .select({ round: evmRounds })
+    .from(evmRounds)
+    .innerJoin(evmPostedRoots, and(eq(evmPostedRoots.chain, evmRounds.chain), eq(evmPostedRoots.distributor, evmRounds.distributor), eq(evmPostedRoots.round, evmRounds.round)))
+    .where(and(
+      eq(evmRounds.chain, c.chain), eq(evmRounds.distributor, c.distributor), inArray(evmRounds.status, ["delay", "paying"]), lte(evmRounds.payableAt, chainNow),
+      eq(evmPostedRoots.verdict, "matches"), isNull(evmPostedRoots.cancelledAt), sql`lower(${evmPostedRoots.root}) = lower(${evmRounds.root})`,
+    ))
+    .orderBy(asc(evmRounds.payableAt));
+  let budget = MAX_CLAIMS;
+  for (const { round: r } of due) {
+    if (r.status === "delay") await db.update(evmRounds).set({ status: "paying" }).where(and(eq(evmRounds.id, r.id), eq(evmRounds.status, "delay")));
+    if (r.asset !== NATIVE && (await unlessReverted(client.readContract({ address: r.asset as Address, abi: pausableAbi, functionName: "paused" })))) {
+      run.waits.push(`${r.asset} is paused by its issuer: round ${r.round}'s claims wait`);
+      continue;
+    }
+    if (budget <= 0) break;
+    const all = await db.select().from(evmRoundClaims).where(eq(evmRoundClaims.roundId, r.id));
+    const owed = all
+      .filter((x) => x.status === "owed" && (!x.retryAt || x.retryAt <= chainNow))
+      .sort((x, y) => (x.wallet.toLowerCase() < y.wallet.toLowerCase() ? -1 : 1))
+      .slice(0, budget);
+    budget -= owed.length;
+    const { proofOf } = roundTree(c.profile.chainId, c.distributor, r.round!, r.mint as Address, all.map((x) => ({ wallet: x.wallet, amount: BigInt(x.amount) })));
+    const perClaim = r.asset === NATIVE ? OWNER_GAS.native : OWNER_GAS.erc20;
+    for (let i = 0; i < owed.length; i += CLAIM_BATCH) {
+      const batch = owed.slice(i, i + CLAIM_BATCH);
+      const claims = batch.map((x) => ({ round: BigInt(r.round!), holder: x.wallet as Address, amount: BigInt(x.amount), proof: proofOf.get(x.wallet.toLowerCase())! }));
+      const call = { to: c.distributor, data: encodeFunctionData({ abi: distributorAbi, functionName: "claim", args: [claims] }) };
+      await make("claim", `${r.id}:${i / CLAIM_BATCH}`, call, distributorAbi, (hash) => run.claimed.push({ round: r.round!, holders: batch.length, hash }), perClaim * BigInt(batch.length));
     }
   }
   if (below.length) run.waits.push(`${below.length} call${below.length === 1 ? "" : "s"} worth less than the least of ${least} lamports wait: ${below.slice(0, 20).join(", ")}`);
@@ -263,7 +330,7 @@ async function creditedOwners(db: Db, c: EvmChainConfig, quote: string, admin: A
 function vaultCoins(db: Db, c: EvmChainConfig) {
   const lastTrade = sql`(select max(${trades.slot}) from ${trades} where ${trades.mint} = ${launches.mint})`;
   return db
-    .select({ mint: launches.mint, quoteMint: launches.quoteMint })
+    .select({ mint: launches.mint, quoteMint: launches.quoteMint, taxKind: launches.taxKind, payout: launches.rewardPayout })
     .from(launches)
     .where(and(
       eq(launches.chain, c.chain), eq(launches.factory, c.factory), sql`${lastTrade} is not null`,

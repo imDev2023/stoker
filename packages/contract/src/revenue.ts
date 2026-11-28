@@ -193,6 +193,8 @@ export const JobName = z.enum([
   "quote-registry", "graduation-watch", "fee-collector", "creator-forward", "reward-tax-lock", "reward-rounds", "burn", "metadata-upload", "mentions", "rebates", "indexer",
   // The EVM chains' jobs (#254), each run for every chain `EVM_DEPLOYMENTS` names, after Solana's.
   "keeper", "evm-ladder", "evm-rebates", "evm-quotes",
+  // The Reward Engine on each EVM chain (#255, ADR 0029): the Holding Checks, and each round's Round Root posted by the round key.
+  "evm-rewards",
 ]);
 export type JobName = z.infer<typeof JobName>;
 

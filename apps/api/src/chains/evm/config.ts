@@ -7,12 +7,13 @@ import type { Bindings, Config } from "../../env";
  * through, and the server keys this API holds on it (ADR 0030, #254): the Keeper, which pays the gas of every call
  * anyone may make and the chain's Volume Rebates, and the ladder key, which raises a coin's Creator Tier. Each is the
  * Worker secret `<CHAIN>_KEEPER_KEY` or `<CHAIN>_LADDER_KEY`, a 32-byte hex private key, and either may be absent: the
- * jobs that need it then do nothing on that chain and say so. The round key is #255's. Its Indexer is also given the
+ * jobs that need it then do nothing on that chain and say so. The round key, `<CHAIN>_ROUND_KEY`, posts each Reward
+ * Round's Round Root to the Distributor (#255, ADR 0029); without it rounds are computed and wait. Its Indexer is also given the
  * platform's own settings a launch's record is written with (#253): where coins' permanent metadata is read, and how
  * long Copy Protection lasts.
  */
 export type EvmChainConfig = EvmDeployment & {
-  profile: EvmChainProfile; rpcUrl: string; keeperKey: Hex | null; ladderKey: Hex | null; platform?: Pick<Config, "arweave" | "copyProtectionSeconds">;
+  profile: EvmChainProfile; rpcUrl: string; keeperKey: Hex | null; ladderKey: Hex | null; roundKey: Hex | null; platform?: Pick<Config, "arweave" | "copyProtectionSeconds" | "holdingDaySeconds">;
 };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -80,7 +81,9 @@ export function evmChains(env: Bindings): EvmChainConfig[] {
   return deployments.map((d) => {
     const rpcUrl = (env as unknown as Record<string, string | undefined>)[`${d.chain.toUpperCase()}_RPC_URL`];
     if (!rpcUrl) throw new Error(`EVM_DEPLOYMENTS names ${d.chain}, but ${d.chain.toUpperCase()}_RPC_URL is not set`);
-    return { ...d, profile: EVM_CHAINS[d.chain], rpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`) };
+    return { ...d, profile: EVM_CHAINS[d.chain], rpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`),
+      roundKey: serverKey(env, `${d.chain.toUpperCase()}_ROUND_KEY`),
+    };
   });
 }
 

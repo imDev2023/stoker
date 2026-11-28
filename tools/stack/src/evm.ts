@@ -58,8 +58,8 @@ const BLOCK_HASH_HISTORY: Address = "0x0000F90827F1C53a10cb7A02335B175320002935"
 const ADMIN_KEY: Hex = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 /**
  * The three server keys (ADR 0030, #254), anvil's next three accounts, each funded with ether by anvil: the round key,
- * the ladder key and the Keeper, appointed by the Admin in StokerKeys' two steps. The API is given the ladder key and
- * the Keeper as its secrets would carry them; the round key is #255's.
+ * the ladder key and the Keeper, appointed by the Admin in StokerKeys' two steps. The API is given all three as its
+ * secrets would carry them.
  */
 const SERVER_KEYS = {
   round: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
@@ -115,8 +115,10 @@ export const deploymentOf = (e: EvmStackEnv) => [
   },
 ];
 
-/** The API's secrets for the server keys it holds on the stack's chain (#254): the Keeper and the ladder key. */
-export const serverKeyVars = (e: EvmStackEnv) => ({ ROBINHOOD_KEEPER_KEY: e.serverKeys.keeper.key, ROBINHOOD_LADDER_KEY: e.serverKeys.ladder.key });
+/** The API's secrets for the server keys it holds on the stack's chain (#254, #255): the Keeper, the ladder key and the round key. */
+export const serverKeyVars = (e: EvmStackEnv) => ({
+  ROBINHOOD_KEEPER_KEY: e.serverKeys.keeper.key, ROBINHOOD_LADDER_KEY: e.serverKeys.ladder.key, ROBINHOOD_ROUND_KEY: e.serverKeys.round.key,
+});
 
 /** Finds the salt that gives the hook, made by the factory at `factory`, an address carrying exactly its permission bits. */
 function mineHookSalt(factory: Address, poolManager: Address, keys: Address, taxVault: Address): Hex {
