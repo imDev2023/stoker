@@ -15,11 +15,15 @@ import robinhoodTestnet from "../deployments/46630.json";
 
 type RequiredKey<T> = { [K in keyof T]-?: undefined extends T[K] ? never : K }[keyof T];
 
+/** A field as a JSON file holds it: an address is a plain string, and a block of addresses a block of strings. */
+type Published<T> = T extends number ? number : T extends string ? string : { [K in keyof T]: Published<T[K]> };
+
 /**
- * What a published block must carry: every field `EvmDeployment` requires. A JSON file's addresses are plain strings,
- * and its chain may be one the API has no profile for yet (the testnet's, which is #257's).
+ * What a published block must carry: every field `EvmDeployment` requires, the Creator Earnings Destinations' block
+ * with its three addresses among them (#254). A JSON file's addresses are plain strings, and its chain may be one the
+ * API has no profile for yet (the testnet's, which is #257's).
  */
-type PublishedBlock = Record<RequiredKey<EvmDeployment>, string | number>;
+type PublishedBlock = { [K in RequiredKey<EvmDeployment>]: Published<EvmDeployment[K]> };
 
 export const PUBLISHED_DEPLOYMENTS = {
   46630: robinhoodTestnet,

@@ -43,12 +43,17 @@ mkdir -p cache/deployments
 sent="broadcast/Deploy.s.sol/$chain_id/run-latest.json"
 
 # A record's API block (`EvmDeployment` in packages/evm/src/chains.ts, what an API is given in EVM_DEPLOYMENTS):
-# a chain's name, six of the record's own addresses and its first block. One definition, for a new record and
-# for `record`, which writes the block again into a published one; packages/evm/src/deployments.ts holds every
-# published block to the type, so a field the type comes to require fails the typecheck until it is added here.
+# a chain's name, the record's own addresses (six contracts, and the three Creator Earnings Destinations the
+# Keeper applies, required since #254) and its first block. One definition, for a new record and for `record`,
+# which writes the block again into a published one; packages/evm/src/deployments.ts holds every published
+# block to the type, so a field the type comes to require fails the typecheck until it is added here.
 api_block='def api_block($chain; $contracts; $from): {
     chain: $chain, factory: $contracts.factory, hook: $contracts.hook, registry: $contracts.registry,
-    keys: $contracts.keys, taxVault: $contracts.taxVault, distributor: $contracts.distributor, fromBlock: $from
+    keys: $contracts.keys, taxVault: $contracts.taxVault, distributor: $contracts.distributor, fromBlock: $from,
+    destinations: {
+      holders: $contracts.holdersDestination, burn: $contracts.burnDestination,
+      liquidity: $contracts.liquidityDestination
+    }
   };'
 
 # The record, from the script's pending one and what forge sent: each contract's address, the transaction

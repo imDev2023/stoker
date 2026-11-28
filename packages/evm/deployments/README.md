@@ -8,7 +8,7 @@ A file here is never written by hand.
 `contracts/script/deploy.sh <chain> live` writes it, and only after `contracts/script/CheckDeployment.s.sol` has found every contract on the chain and passed every check there: a script that only simulated a deployment once left a record of contracts that were never sent, elsewhere, and this folder is kept out of that.
 A fork's record stays under `contracts/cache/` and is never published.
 When the API's shape grows, `contracts/script/deploy.sh <chain> record` writes a record's `evmDeployment` block again from the record's own addresses, and changes nothing else.
-`../src/deployments.ts` holds every record's block to `EvmDeployment` at typecheck, and the lint (`scripts/evm-deployments.mjs`) fails when a record is not whole, does not repeat its own addresses, or is not named there: a new record is added to that file in the commit that publishes it.
+`../src/deployments.ts` holds every record's block to `EvmDeployment` at typecheck, and the lint (`scripts/evm-deployments.mjs`) fails when a record is not whole, when its block does not repeat its own addresses or lacks one of them, or when it is not named there: a new record is added to that file in the commit that publishes it.
 
 ## The shape
 
@@ -24,7 +24,7 @@ When the API's shape grows, `contracts/script/deploy.sh <chain> record` writes a
 | `transactions` | For each of the nine, the transaction that created it and its block. The hook is created by the factory's. |
 | `hookSalt` | The CREATE2 salt the factory deployed the hook at; with it, anyone can recompute the hook's address from its creation code. |
 | `settings` | Every figure the set was deployed with. A Launch's opening figures are not here: they are each Listing's, read from the registry. |
-| `evmDeployment` | The same addresses in the shape the API takes in `EVM_DEPLOYMENTS` (`EvmDeployment` in `../src/chains.ts`). |
+| `evmDeployment` | The same addresses in the shape the API takes in `EVM_DEPLOYMENTS` (`EvmDeployment` in `../src/chains.ts`): the chain, `factory`, `hook`, `registry`, `keys`, `taxVault`, `distributor`, `fromBlock`, and `destinations` with the `holders`, `burn` and `liquidity` Destinations' addresses, which the API requires since #254. |
 
 The launch form offers a Creator Earnings Destination of the burn, the liquidity or the holders only by the three addresses in `contracts` of the chain's own file.
 A Destination serves one hook, so earnings sent to another deployment's, and a Referrer Fee a trade names to one, are stranded for good.
@@ -45,6 +45,6 @@ None of them sends anything.
 - `46630.json`, Robinhood Chain's testnet: the rehearsal of #251, with a test Admin whose key is a throwaway.
   It is a rehearsal and no coin on it is a Launch of Stoker's; the API has no profile for the chain (`../src/chains.ts`), which is #257's.
   Deployed on 2026-11-28 from commit `8e80f16c`: 76 checks passed on the chain, 79 once the three server keys were held, and all nine sources are verified on its explorer.
-  Its block was first published without the Distributor and written again by `record` the same day (the review of #285).
+  Its block was first published without the Distributor and written again by `record` the same day (the review of #285), and once more that day with the three Destinations, which `EvmDeployment` came to require when #254 landed.
 - `4663.json`, Robinhood Chain: not deployed.
   The owner deploys it, with the hardware wallet's address as the Admin (`docs/runbooks/evm-mainnet.md`).
