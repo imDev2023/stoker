@@ -75,7 +75,9 @@ describe.skipIf(!hasFork)("EVM chain: Volume Rebates and the Creator Ladder, on 
       // The chain's Indexer has not read through the week's end yet: nothing of it is settled from part of its trades.
       const early = await runApiJob("evm-rebates");
       expect(early.status, early.error ?? "").toBe("succeeded");
-      expect(early.summary.chains[0]).toMatchObject({ settled: [] });
+      // (An earlier week the Indexer has read through, with no trades of this file, may be settled; this one is not.)
+      const tradingWeek = new Date(ANCHOR + week * weekMs()).toISOString();
+      expect((early.summary.chains[0] as { settled: { weekStart: string }[] }).settled.map((w) => w.weekStart)).not.toContain(tradingWeek);
       expect((early.summary.chains[0] as { waits: string[] }).waits.join(" ")).toMatch(/Indexer/);
       await runIndexer();
       // An address delegated to code with no payable receive refuses ether: its rebate waits, and the others are paid.
