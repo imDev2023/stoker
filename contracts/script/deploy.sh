@@ -9,6 +9,9 @@
 #                                           verified on the explorer (script/verify.sh)
 #   script/deploy.sh <chain> check [keys]  the checks alone, against the published record; `keys` also
 #                                           requires the three server keys held
+#   script/deploy.sh <chain> record        the published record's API block written again from the record's own
+#                                           addresses, for a record published before the API's shape grew; then
+#                                           the checks. It sends nothing and changes nothing else in the record
 #
 # <chain> names a settings file, script/config/<chain>.json: every figure of a deployment is read from it.
 #
@@ -39,6 +42,15 @@ mkdir -p cache/deployments
 # Where forge leaves what it really sent: the transactions and their receipts.
 sent="broadcast/Deploy.s.sol/$chain_id/run-latest.json"
 
+# A record's API block (`EvmDeployment` in packages/evm/src/chains.ts, what an API is given in EVM_DEPLOYMENTS):
+# a chain's name, six of the record's own addresses and its first block. One definition, for a new record and
+# for `record`, which writes the block again into a published one; packages/evm/src/deployments.ts holds every
+# published block to the type, so a field the type comes to require fails the typecheck until it is added here.
+api_block='def api_block($chain; $contracts; $from): {
+    chain: $chain, factory: $contracts.factory, hook: $contracts.hook, registry: $contracts.registry,
+    keys: $contracts.keys, taxVault: $contracts.taxVault, distributor: $contracts.distributor, fromBlock: $from
+  };'
+
 # The record, from the script's pending one and what forge sent: each contract's address, the transaction
 # that made it and its block as the RPC numbers it (the chain's own, never `block.number`, which on Robinhood
 # Chain is an estimate of the parent chain's block).
@@ -48,7 +60,7 @@ assemble() {
   commit=$(git rev-parse HEAD)
   if [ -n "$(git status --porcelain -- src script/deployment script/Deploy.s.sol foundry.toml)" ]; then commit="$commit-dirty"; fi
   jq -n --slurpfile p "$pending" --slurpfile s "$sent" --arg commit "$commit" --arg chain "$chain" \
-    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$api_block"'
     ($p[0]) as $p | ($s[0]) as $s
     | ($p.settings | if type == "string" then fromjson else . end) as $settings
     | ($s.receipts | map({key: (.transactionHash | ascii_downcase), value: (.blockNumber | ltrimstr("0x") | explode
@@ -69,11 +81,7 @@ assemble() {
         transactions: $transactions,
         hookSalt: $p.hookSalt,
         settings: ($settings | del(.chain, .chainId, .name, .live, .rpcEnv, .rpc, .explorer, .poolManager, .admin, .rehearsal)),
-        evmDeployment: {
-          chain: $chain, factory: $p.contracts.factory, hook: $p.contracts.hook, registry: $p.contracts.registry,
-          keys: $p.contracts.keys, taxVault: $p.contracts.taxVault, distributor: $p.contracts.distributor,
-          fromBlock: ([$transactions[] | .block] | min)
-        }
+        evmDeployment: api_block($chain; $p.contracts; ([$transactions[] | .block] | min))
       }' > "$out"
 }
 
@@ -139,7 +147,18 @@ case "$target" in
     [ -f "$published" ] || { echo "no published deployment: $published" >&2; exit 1; }
     check "$chain" "$published" "$([ "${1:-}" = keys ] && echo appointed || true)"
     ;;
+  record)
+    # 46630's record was published without the Distributor in this block, which the API's parser has required
+    # since #279 (the review of #285). A published record is never written by hand, so this writes the block
+    # again from the record's own addresses and first block, then holds the record to the chain.
+    export "$rpc_env"="$remote"
+    [ -f "$published" ] || { echo "no published deployment: $published" >&2; exit 1; }
+    jq "$api_block"' .evmDeployment = api_block(.chain; .contracts; .fromBlock)' "$published" > "$published.tmp"
+    mv "$published.tmp" "$published"
+    check "$chain" "$published"
+    echo "the API block of packages/evm/deployments/$chain_id.json is written again from the record's own addresses"
+    ;;
   *)
-    echo "the target is fork, live or check" >&2; exit 2
+    echo "the target is fork, live, check or record" >&2; exit 2
     ;;
 esac
