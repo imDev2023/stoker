@@ -88,6 +88,9 @@ What the check cannot assert, and how the owner checks it:
   Robinhood Chain's explorer has refused forge's route before (a Cloudflare page, 2026-09-10), and on 2026-11-28 it answered the status query itself with a challenge page (HTTP 403), so the script can neither submit there nor read the result.
   It says so and stops at once in that case, and the `blockscout-verify` skill's browser route is used instead: it submits each of the nine sources and reads each one's `is_verified` in a browser, and those nine results are the record.
   Where the explorer does answer, as the testnet's does, the script's last lines must say `verified` nine times.
+  It goes one contract at a time and by two routes: forge's, then the explorer's own, the one its web form posts to.
+  On testnet 46630 (2026-11-28) the explorer dropped six of nine submissions sent together, and forge's route answered "Fail - Unable to verify" twice for the factory, whose input compiles to the deployed creation code byte for byte; the explorer's own route took the same input within a minute.
+  Whatever the explorer says, the factory can be held to the build without it: its creation transaction's input must begin with `out/StokerFactory.sol/StokerFactory.json`'s creation code and end with the ten constructor arguments of the record and the settings, which is how the testnet's was read.
 - **That the Admin's address is the hardware wallet's.**
   Only the device can say: read `keys.admin()` from the explorer and compare it with the device's screen.
 - **The Listings.**

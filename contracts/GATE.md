@@ -200,9 +200,10 @@ CI now builds in parts (`script/build.sh`), each a process that ends; the larges
 `docs/runbooks/evm-mainnet.md` lists what they assert and why.
 `test/unit/DeploymentGate.t.sol` makes each mistake a deployment could carry for good, one a test, and reads the name of the check that refuses it: a Distributor made for another vault, the Admin as a server key, one address in two roles, the deployer as the Admin, a piece of 100, a ladder off the decided shares, a setting that is not the file's, a Destination of another deployment, a hook that is not this build's, other code at a contract's address, a missing contract and the wrong chain.
 
-Proven on forks alone so far: of testnet 46630 through the scripts themselves, and of Robinhood Chain at the pinned block in `test/fork/ForkDeploymentGate.t.sol`.
+Proven on forks, of testnet 46630 through the scripts themselves and of Robinhood Chain at the pinned block in `test/fork/ForkDeploymentGate.t.sol`, and since 2026-11-28 on the testnet itself: the nine contracts deployed from `8e80f16c`, 76 checks passed on the chain and 79 with the three server keys held, and every source verified on its explorer.
 The rehearsal, 94 transactions, ran whole on a fork of the testnet with the same scripts and the clock moved.
-The testnet's own deployment waits for one faucet claim that a person must make; issue #251 has the address and the commands.
+On the testnet itself it ran from `fund` to `rounds`, 92 transactions each read back with a successful receipt, and `report` found the books whole; its `pay` waits out the Round Delay, and issue #251 lists the transactions.
+The factory's code, which the checks cannot compare, was read by hand there: its creation transaction's input begins with this build's creation code byte for byte.
 
 ## 5. Static analysis
 
