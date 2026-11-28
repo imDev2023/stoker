@@ -85,6 +85,8 @@ function evmIndexer(c: EvmChainConfig): Indexer {
       // After each run, the look for other pools holding our coins (#256), never past where the run has read.
       run: async (db) => {
         const run = await indexEvmChain(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
+        // Not on a run the provider throttled: the look would only press it harder, and the next run catches up.
+        if (run.rateLimited) return run;
         const outside = await lookOutside(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
         return Object.assign(run, { outside });
       },

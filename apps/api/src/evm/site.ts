@@ -240,7 +240,7 @@ async function labelsOf(x: EvmContext, row: typeof evmQuoteAssets.$inferSelect, 
   const beaconAddress = slotAddress(beacon);
   const known = KNOWN_POWERS[x.config.chain as Chain]?.[checksum(row.address)];
   let labels: QuoteLabel[];
-  if (beaconAddress && STOCK_TOKEN_BEACONS[x.config.chain as Chain]?.includes(beaconAddress)) labels = stockTokenLabels(stockName ?? "token");
+  if (beaconAddress && STOCK_TOKEN_BEACONS[x.config.chain as Chain]?.some((b) => b.toLowerCase() === beaconAddress.toLowerCase())) labels = stockTokenLabels(stockName ?? "token");
   else if (known) labels = known.labels;
   else {
     labels = [];

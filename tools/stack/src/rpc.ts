@@ -38,6 +38,8 @@ export type RpcStandIn = {
   behaviour: RpcBehaviour;
   /** Every `eth_getLogs` asked for, by its width in blocks, refused ones included. */
   logRanges: number[];
+  /** The same reads with the addresses each asked about, so a test can tell the Indexer's own reads from others (#256). */
+  logReads: { width: number; addresses: string[] }[];
   /** How many calls of each method arrived. */
   calls: Record<string, number>;
   /** Adds a fault and answers a handle that says how many calls it has answered. */
@@ -61,11 +63,13 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
   const fresh = (): RpcBehaviour => ({ maxLogRange: null, lagBlocks: 0, delayMs: 0, rules: [] });
   const behaviour = fresh();
   const logRanges: number[] = [];
+  const logReads: { width: number; addresses: string[] }[] = [];
   const calls: Record<string, number> = {};
   const answeredBy = new Map<RpcRule, number>();
   const reset = () => {
     Object.assign(behaviour, fresh());
     logRanges.length = 0;
+    logReads.length = 0;
     for (const k of Object.keys(calls)) delete calls[k];
     answeredBy.clear();
   };
@@ -96,6 +100,8 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
     const [from, to] = [BigInt(first.fromBlock), BigInt(first.toBlock)];
     const width = Number(to - from) + 1;
     logRanges.push(width);
+    const asked = (first as { address?: string | string[] }).address;
+    logReads.push({ width, addresses: (Array.isArray(asked) ? asked : asked ? [asked] : []).map((a) => a.toLowerCase()) });
     if (behaviour.maxLogRange !== null && width > behaviour.maxLogRange) {
       const works = `[${first.fromBlock}, 0x${(from + BigInt(behaviour.maxLogRange) - 1n).toString(16)}]`;
       const message = `Under the Free tier plan, you can make eth_getLogs requests with up to a ${behaviour.maxLogRange} block range. Based on your parameters, this block range should work: ${works}. Upgrade to PAYG for expanded block range.`;
@@ -116,7 +122,7 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
     req.on("end", async () => {
       const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       try {
-        if (req.url === "/stand-in/state") return json(200, { behaviour, logRanges, calls });
+        if (req.url === "/stand-in/state") return json(200, { behaviour, logRanges, logReads, calls });
         if (req.url === "/stand-in/reset") return json(200, (reset(), { ok: true }));
         if (req.url === "/stand-in/behaviour") return json(200, Object.assign(behaviour, JSON.parse(raw) as Partial<RpcBehaviour>));
         const body = JSON.parse(raw) as Call | Call[];
@@ -139,6 +145,7 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
     url: `http://127.0.0.1:${port}`,
     behaviour,
     logRanges,
+    logReads,
     calls,
     fail(rule) {
       behaviour.rules.push(rule);

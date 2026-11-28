@@ -153,8 +153,8 @@ test.describe("with the chain shown", () => {
     await page.goto(`/coin/${native.coin}`);
     await expectHydrated(page);
     const elsewhere = page.getByRole("region", { name: "Trading elsewhere" });
-    const pct = (share: number) => `${(share * 100).toFixed(share * 100 >= 10 ? 0 : 1)}%`;
-    await expect(elsewhere).toContainText(pct(read.day.outsideShare!));
+    // The share drawn is the API's, read from the indexed trades.
+    await expect(elsewhere.locator("[data-outside-share]")).toHaveAttribute("data-outside-share", String(read.day.outsideShare));
     await expect(elsewhere).toContainText("Uniswap v2");
   });
 
@@ -166,7 +166,9 @@ test.describe("with the chain shown", () => {
     await page.goto("/fees");
     await expectHydrated(page);
     const section = page.getByRole("region", { name: `On ${CHAIN_NAME}` });
-    await expect(section).toContainText(`${(fees.figures!.platformFeeBps / 100).toFixed(2)}%`);
+    // The site writes a rate as /fees does everywhere: "1%", "0.5%".
+    const pct = (bps: number) => `${Number((bps / 100).toFixed(3))}%`;
+    await expect(section).toContainText(`${pct(fees.figures!.platformFeeBps)} of every trade`);
     await expect(section).toContainText("No Graduation Fee");
     await expect(section).toContainText(`${fees.figures!.openingFee.seconds} seconds`);
     await expect(statement(section).getByRole("link")).toHaveAttribute("href", fees.figures!.source);
@@ -174,8 +176,8 @@ test.describe("with the chain shown", () => {
     const allowed = new Set<string>([
       fees.figures!.platformFeeBps, fees.figures!.openingFee.startBps, ...fees.figures!.taxRatesBps,
       ...(fees.figures!.referrerFeeCapBps ? [fees.figures!.referrerFeeCapBps.min, fees.figures!.referrerFeeCapBps.max] : []),
-    ].flatMap((bps) => [`${bps / 100}%`, `${(bps / 100).toFixed(2)}%`]));
-    allowed.add(`${fees.figures!.protocolFee.maxPips / 10_000}%`);
+    ].map(pct));
+    allowed.add(pct(fees.figures!.protocolFee.maxPips / 100));
     for (const shown of (await section.innerText()).match(/\d+(\.\d+)?%/g) ?? []) expect(allowed, shown).toContain(shown);
   });
 
@@ -183,11 +185,16 @@ test.describe("with the chain shown", () => {
     const { native, stock } = await seed();
     const info = PlatformInfo.parse(await api("/v1/platform?chains=solana,robinhood"));
     const f = info.evm.find((x) => x.chain === "robinhood")!.figures!;
-    const feeTexts = [f.platformFeeBps, f.openingFee.startBps].flatMap((bps) => [`${bps / 100}%`, `${(bps / 100).toFixed(2)}%`]);
+    const feeTexts = [f.platformFeeBps, f.openingFee.startBps].map((bps) => `${Number((bps / 100).toFixed(3))}%`);
     for (const path of [`/coin/${native.coin}`, `/coin/${stock.coin}`, "/coins?chain=robinhood", "/contracts", `/assets/${STOCK.address}`]) {
       await page.goto(path);
       await expectHydrated(page);
-      const text = await page.getByRole("main").innerText();
+      // A share of trading is no fee: the trading-elsewhere sentence is read apart.
+      const text = await page.getByRole("main").evaluate((main) => {
+        const copy = main.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll("[data-outside-share]").forEach((e) => e.remove());
+        return copy.innerText ?? copy.textContent ?? "";
+      });
       for (const fee of feeTexts) expect(text.includes(fee), `${path} shows ${fee}`).toBe(false);
     }
   });
@@ -296,9 +303,11 @@ test.describe("with the chain shown", () => {
       await warpFork(1_200);
       await page.goto(`/coin/${coin.coin}`);
       await expectHydrated(page);
-      await expect(page.getByRole("region", { name: "Graduation" })).toContainText(/2\d minutes? of the hour/);
+      const hold = page.getByRole("region", { name: "Graduation" });
+      await expect(page.locator('[data-graduation="holding"]')).toHaveCount(1);
+      await expect(hold.getByRole("progressbar")).toHaveAttribute("aria-valuetext", /held$/);
       await shootAtEveryLook(page, context, baseURL, `/coin/${coin.coin}`, "coin-holding", async (p) => {
-        await expect(p.getByRole("region", { name: "Graduation" })).toContainText("of the hour");
+        await expect(p.locator('[data-graduation="holding"]')).toHaveCount(1);
       });
 
       await warpFork(2_401);

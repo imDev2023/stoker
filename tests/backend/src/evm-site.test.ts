@@ -3,16 +3,17 @@
 // factory's own views, a wallet's balance) or with what a wallet did there. The fork needs ROBINHOOD_RPC_URL; without
 // it the stack has no EVM side and these tests are skipped by name.
 //
-// The Graduation Hold and the Creator Lock move the fork's clock forward (an hour, then a lock's week and more). Files
-// run one after another, and nothing after this file reads a time from before it.
-import { beforeAll, describe, expect, inject, test } from "vitest";
+// The Graduation Hold and the Creator Lock move the fork's clock forward (an hour, then a lock's weeks), so the tests of
+// a coin's page run on a stack of their own; the contracts, the fees and the Quote Assets read the suite's.
+import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
+import { startStack } from "@launchpad/stack";
 import { erc20Abi, parseAbi, parseEventLogs, zeroAddress, type Address, type Hex } from "viem";
 import {
   EvmChainContracts, EvmContractsList, EvmCreatorEarnings, EvmCreatorLockStatus, EvmGraduationHold, EvmOutsideTrading, EvmQuoteAssetList, LaunchTrust, MarkList,
   PlatformInfo, PreparedEvmCreatorLockClaim,
 } from "@launchpad/contract";
 import { NATIVE, ROBINHOOD_CHAIN, stokerCreatorLockAbi, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
-import { env } from "./client";
+import { env, onStack } from "./client";
 import { balanceOf, clients, evm, evmWallet, launchCoin, runIndexer, swapExactIn, type EvmLaunch } from "./evm";
 import { CRWD, listCrwd, send } from "./evm-launch-helpers";
 
@@ -45,15 +46,25 @@ async function wait(seconds: number) {
 /** Buys well past twenty times the start price (the whole supply opens worth about 1.7 ETH), so the price stands over the Graduation Target. */
 const pastTarget = (trader: { key: Hex; address: Address }, l: EvmLaunch) => swapExactIn(trader, l, "buy", 50n * 10n ** 18n);
 
+// These tests move the chain's clock forward, so they run on a stack of their own: on the suite's, a coin launched weeks
+// ahead of every other file's would sort first on every board after them.
 describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
+  let own: Awaited<ReturnType<typeof startStack>>;
   let trader: { key: Hex; address: Address };
   beforeAll(async () => {
-    trader = await evmWallet(1_000n);
-    // Past every earlier coin's Opening Fee, which a buy here would otherwise pay.
-    await wait(21);
+    own = await startStack();
+    await onStack(own.env, async () => {
+      trader = await evmWallet(1_000n);
+      await wait(21);
+    });
+  }, 600_000);
+  afterAll(async () => {
+    await own?.stop();
   });
+  /** A test of this block, on its own stack. */
+  const mine = (name: string, work: () => Promise<void>, timeout = 300_000) => test(name, () => onStack(own.env, work), timeout);
 
-  test("the Graduation Hold: the target, the hold the price has kept by the chain's clock, and the Graduation the hook records", async () => {
+  mine("the Graduation Hold: the target, the hold the price has kept by the chain's clock, and the Graduation the hook records", async () => {
     const l = await launchCoin(await evmWallet());
     await runIndexer();
     const before = await graduation(l.coin);
@@ -91,7 +102,7 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     expect(done.heldSeconds).toBe(3_600);
   });
 
-  test("the Creator claims a released Creator Lock through the API, and no one else can; nothing is claimable before Graduation", async () => {
+  mine("the Creator claims a released Creator Lock through the API, and no one else can; nothing is claimable before Graduation", async () => {
     const creator = await evmWallet();
     const l = await launchCoin(creator, { lock: { bps: 1_000, cliff: WEEK, unlock: WEEK } });
     await runIndexer();
@@ -148,7 +159,7 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     expect((await get(`/v1/launches/${plain.coin}/lock`)).status).toBe(404);
   });
 
-  test("the share of a coin's trading outside its Stoker pool, from a Uniswap v2 pair someone opened with it", async () => {
+  mine("the share of a coin's trading outside its Stoker pool, from a Uniswap v2 pair someone opened with it", async () => {
     const opener = await evmWallet(100n);
     const l = await launchCoin(await evmWallet());
     await wait(21);
@@ -196,7 +207,7 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     expect(EvmOutsideTrading.parse(await ok(`/v1/launches/${quiet.coin}/outside`))).toMatchObject({ pools: [], life: { outside: "0" } });
   });
 
-  test("trust figures and the chart's marks: the Snipe Window is the Opening Fee's seconds", async () => {
+  mine("trust figures and the chart's marks: the Snipe Window is the Opening Fee's seconds", async () => {
     const creator = await evmWallet();
     const sniper = await evmWallet(100n);
     const l = await launchCoin(creator, { firstBuy: 10n ** 16n });
@@ -225,6 +236,35 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     expect(roles.get(creator.address)).toContain("creator");
     expect(roles.get(sniper.address)).toContain("sniper");
     expect(roles.get(late.address)).toContain("you");
+  });
+
+  mine("a Creator's coins on the chain with what each has earned, from the hook's own book", async () => {
+    const creator = await evmWallet();
+    const trader = await evmWallet(100n);
+    const a = await launchCoin(creator);
+    const b = await launchCoin(creator);
+    await clients().test.increaseTime({ seconds: 21 });
+    await clients().test.mine({ blocks: 1 });
+    await swapExactIn(trader, a, "buy", 10n ** 17n);
+    await swapExactIn(trader, b, "buy", 2n * 10n ** 17n);
+    await runIndexer();
+
+    const read = EvmCreatorEarnings.parse(await ok(`/v1/chains/robinhood/creators/${creator.address.toLowerCase()}/earnings`));
+    expect(read.wallet).toBe(creator.address);
+    expect(read.coins.map((x) => x.coin)).toEqual([a.coin, b.coin]);
+    for (const [l, x] of [[a, read.coins[0]!], [b, read.coins[1]!]] as const) {
+      expect(x.earned).toBe((await hookView<bigint>("creatorCreditedOf", [l.poolId])).toString());
+      expect(BigInt(x.earned)).toBeGreaterThan(0n);
+      expect(x).toMatchObject({ pool: l.poolId, destination: "wallet", tier: 1, quote: { chain: "robinhood", mint: NATIVE } });
+      expect(x.shareBps).toBe(await hookView<number>("creatorShareOf", [l.poolId]));
+    }
+    // What the wallet is owed now is the hook's Credit to it, the sum of both coins' while no Payout Call has run.
+    const credit = await hookView<bigint>("creditOf", [creator.address, NATIVE]);
+    expect(read.owed).toEqual(credit === 0n ? [] : [{ quote: expect.objectContaining({ mint: NATIVE }), amount: credit.toString() }]);
+
+    const nobody = EvmCreatorEarnings.parse(await ok(`/v1/chains/robinhood/creators/${(await evmWallet()).address}/earnings`));
+    expect(nobody).toMatchObject({ coins: [], owed: [] });
+    expect((await get("/v1/chains/robinhood/creators/not-an-address/earnings")).status).toBe(400);
   });
 });
 
@@ -255,6 +295,9 @@ describe.skipIf(!hasEvm)("the contracts, the fees and the Quote Assets of an EVM
 
   test("/v1/platform carries each EVM chain's fees as its contracts have them, and none for a site that names no EVM chain", async () => {
     const e = evm()!;
+    // One coin on the chain at least, whose pool's protocol fee is read.
+    await launchCoin(await evmWallet());
+    await runIndexer();
     const info = PlatformInfo.parse(await ok("/v1/platform"));
     expect(info.evm).toHaveLength(1);
     const fees = info.evm[0]!;
@@ -280,7 +323,12 @@ describe.skipIf(!hasEvm)("the contracts, the fees and the Quote Assets of an EVM
 
   test("the chain's Quote Assets carry their Quote Risk Labels: a Stock Token's issuer powers, and nothing for the native asset", async () => {
     await listCrwd();
-    const list = EvmQuoteAssetList.parse(await ok("/v1/chains/robinhood/quotes"));
+    // The API keeps the chain's Listings a few seconds, so a Listing just written shows within them.
+    let list = EvmQuoteAssetList.parse(await ok("/v1/chains/robinhood/quotes"));
+    for (let i = 0; i < 20 && !list.quotes.some((q) => q.mint === CRWD); i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      list = EvmQuoteAssetList.parse(await ok("/v1/chains/robinhood/quotes"));
+    }
     expect(list.name).toBe("Robinhood Chain");
     expect(list.quotes[0]).toMatchObject({ mint: NATIVE, native: true, labels: [], explorer: null, stockName: null });
     const crwd = list.quotes.find((q) => q.mint === CRWD)!;
@@ -288,41 +336,15 @@ describe.skipIf(!hasEvm)("the contracts, the fees and the Quote Assets of an EVM
     expect(crwd.multiplier).toMatch(/^\d+$/);
     expect(crwd.labels.map((label) => label.kind)).toEqual(["blocklist", "pausable", "issuer_burn", "upgradeable", "scaled_balance"]);
     // "Stock Token" is the chain's only name for them: nothing a Robinhood Chain asset says calls it tokenized.
-    expect(JSON.stringify(list)).not.toMatch(/tokeni[sz]ed/i);
+    // The words, that is: the category's value `tokenized_stock` is the API's enum, shared with Solana, and never shown.
+    const words = list.quotes.flatMap((q) => [q.name, q.stockName, ...q.labels.flatMap((l) => [l.title, l.detail, l.source])]).join(" ");
+    expect(words).not.toMatch(/tokeni[sz]ed/i);
 
     const one = await ok(`/v1/chains/robinhood/quotes/${CRWD.toLowerCase()}`);
     expect(one).toEqual(crwd);
     expect((await get(`/v1/chains/robinhood/quotes/${zeroAddress.replace(/0$/, "1")}`)).status).toBe(404);
   });
 
-  test("a Creator's coins on the chain with what each has earned, from the hook's own book", async () => {
-    const creator = await evmWallet();
-    const trader = await evmWallet(100n);
-    const a = await launchCoin(creator);
-    const b = await launchCoin(creator);
-    await clients().test.increaseTime({ seconds: 21 });
-    await clients().test.mine({ blocks: 1 });
-    await swapExactIn(trader, a, "buy", 10n ** 17n);
-    await swapExactIn(trader, b, "buy", 2n * 10n ** 17n);
-    await runIndexer();
-
-    const read = EvmCreatorEarnings.parse(await ok(`/v1/chains/robinhood/creators/${creator.address.toLowerCase()}/earnings`));
-    expect(read.wallet).toBe(creator.address);
-    expect(read.coins.map((x) => x.coin)).toEqual([a.coin, b.coin]);
-    for (const [l, x] of [[a, read.coins[0]!], [b, read.coins[1]!]] as const) {
-      expect(x.earned).toBe((await hookView<bigint>("creatorCreditedOf", [l.poolId])).toString());
-      expect(BigInt(x.earned)).toBeGreaterThan(0n);
-      expect(x).toMatchObject({ pool: l.poolId, destination: "wallet", tier: 1, quote: { chain: "robinhood", mint: NATIVE } });
-      expect(x.shareBps).toBe(await hookView<number>("creatorShareOf", [l.poolId]));
-    }
-    // What the wallet is owed now is the hook's Credit to it, the sum of both coins' while no Payout Call has run.
-    const credit = await hookView<bigint>("creditOf", [creator.address, NATIVE]);
-    expect(read.owed).toEqual(credit === 0n ? [] : [{ quote: expect.objectContaining({ mint: NATIVE }), amount: credit.toString() }]);
-
-    const nobody = EvmCreatorEarnings.parse(await ok(`/v1/chains/robinhood/creators/${(await evmWallet()).address}/earnings`));
-    expect(nobody).toMatchObject({ coins: [], owed: [] });
-    expect((await get("/v1/chains/robinhood/creators/not-an-address/earnings")).status).toBe(400);
-  });
 });
 
 describe("a Solana coin answers as before (#256)", () => {

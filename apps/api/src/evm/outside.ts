@@ -35,7 +35,7 @@ const V2_SWAP = toEventSelector(v2SwapAbi[0]);
 
 /** A run's bounds: it reads at most this many ranges and seconds, after the Indexer's own run, and the next run goes on. */
 const MAX_RANGES = 200;
-const MAX_SECONDS = 15;
+const MAX_SECONDS = 10;
 /** v4 swaps are asked for by pool id, a topic list, in pieces a provider takes. */
 const IDS_PER_REQUEST = 100;
 
