@@ -200,6 +200,15 @@ abstract contract RehearsalBase is Script, StokerDeployer {
         return c.coin.code.length != 0;
     }
 
+    /// Whether a coin's Opening Fee has run out. A forge script reads its amounts in a simulation and then sends
+    /// them as they were read: a buy simulated inside these seconds pays the fee and returns fewer coins than the
+    /// same buy sent after them, so the sell sized from it sells less than was bought and the price stays lifted
+    /// (testnet 46630's first set, 2026-11-28: `tend` then waited 87 minutes for the Reference Price).
+    function _openingFeeOver(Coin memory c) internal view returns (bool) {
+        StokerHook.Terms memory t = d.hook.termsOf(c.id);
+        return block.timestamp >= uint256(t.launchedAt) + t.openingFeeDuration;
+    }
+
     function _params(Coin memory c, address destination, uint256 firstBuy)
         internal
         pure

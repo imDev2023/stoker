@@ -3,62 +3,62 @@
   "chainId": 46630,
   "name": "Robinhood Chain Testnet",
   "explorer": "https://explorer.testnet.chain.robinhood.com",
-  "deployedAt": "2026-11-28T14:31:48Z",
-  "commit": "8e80f16c6f12f4f0ed8659f1194f065e9408c86d",
+  "deployedAt": "2026-11-28T22:12:52Z",
+  "commit": "67a97384c14b3254930a75f2e2cc7b97faf66037",
   "poolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
   "admin": "0x93f7C249EDD7870ED7C8ca0a1A48dFb98e9EfaAA",
   "deployer": "0x2f9f677B27C35A052EEd56b584D356f6C8C21d74",
-  "fromBlock": 158846006,
+  "fromBlock": 158948001,
   "contracts": {
-    "burnDestination": "0x1A27F2Ebc3eBa038058F3F03d7f1B712B954465F",
-    "distributor": "0xC080B50dF0024473b6Cd2cd546af2626F9Cc3a9A",
-    "factory": "0x2EFeA813bAC6d4a868a4875E3976613dfDB95628",
-    "holdersDestination": "0x55A9ca2606931593F90D839DC345eb554929450d",
-    "hook": "0xB5F7AD8Bd4141FEc06AC489AF30eB909fB8BEAec",
-    "keys": "0x0CBA14A362209e6919fE65D570cBD4F203b9ad52",
-    "liquidityDestination": "0x82a45a1dD4A5798B5ec962E47D2206955eBAAD94",
-    "registry": "0xe14973e5d98830be706b2613EeB7a07fDFF92F24",
-    "taxVault": "0xaD85cDF851F77d7c190F5c66fac6a0C5a9ec11De"
+    "burnDestination": "0x937e7A966A1200368eaCB562d05f6588c156E037",
+    "distributor": "0x309289C333dDFcCF27584D9cc08AA29fA63e0062",
+    "factory": "0x4376741dC70084Bc9c22936C73fE8c44c0136C2f",
+    "holdersDestination": "0xd8CC5fCf525b2b33082C9F6a9B5DA578986A9a99",
+    "hook": "0x57E6071f6646d617E2e2B29BdBd5d78b284d2AEc",
+    "keys": "0x878Af4E1FB407Dc96CeF4E194FDbe4B08B96FBc0",
+    "liquidityDestination": "0xf7B3016619353bF59E532eDcAacA16ed4D512760",
+    "registry": "0x5336a1De559AD7e7A16730BCC2624265c5eB1043",
+    "taxVault": "0x652C63cAAAE8D39dd2B8463864C82Bd55fd52607"
   },
   "transactions": {
     "burnDestination": {
-      "transaction": "0xe313e982d5f8740dfe613526619b9e3501352847267517746a85042894fe7b31",
-      "block": 158846075
+      "transaction": "0x164c19cd2b7fd4559a57c662f2ac2c915a21eeeb4bfb826c1379a17642a1d0f9",
+      "block": 158948042
     },
     "distributor": {
-      "transaction": "0xa6459fe81f56f19da7f159f5e528efb7bb6ad3e4bd2c647f5d533fd8f4288195",
-      "block": 158846034
+      "transaction": "0x04d70d57d16f8ae929bc196e8616d3a7cc3538a7fdef827a2d2dcb195fc1af3b",
+      "block": 158948021
     },
     "factory": {
-      "transaction": "0x1f3732b4552a68ee39a3cff685aee609df8146740b3cbcf3cc3bd91731f224bd",
-      "block": 158846065
+      "transaction": "0x870afff308209e9e12008b8e0e0beb4ee0217a3872068a3e5682b6438992f260",
+      "block": 158948034
     },
     "holdersDestination": {
-      "transaction": "0x6b71109ccefc7426f9df57dc1cd6a1d377ec676677b72b90c55847b61a89306b",
-      "block": 158846101
+      "transaction": "0x23390043e7c7ee1e036f7a718f76cab49d7123090ee14e0f6e518af7bab6f70e",
+      "block": 158948061
     },
     "hook": {
-      "transaction": "0x1f3732b4552a68ee39a3cff685aee609df8146740b3cbcf3cc3bd91731f224bd",
-      "block": 158846065
+      "transaction": "0x870afff308209e9e12008b8e0e0beb4ee0217a3872068a3e5682b6438992f260",
+      "block": 158948034
     },
     "keys": {
-      "transaction": "0x26dd205bb0c2e8bce9ace77eacef7528bb63888316e5101751ae2e0aaf620bd9",
-      "block": 158846006
+      "transaction": "0xfbb1e7eafe3b51f5463e911d822431f85e52580c1687fabd62f8b6b525b59301",
+      "block": 158948001
     },
     "liquidityDestination": {
-      "transaction": "0x45c6b33df89367c72a575f255ce5f044b62283dac74fa0c2002f80cf0e1208f6",
-      "block": 158846087
+      "transaction": "0x39eeeb0eea9394ffe3a5f068c449de0a6149c6d69acacb0c862b82db5696731c",
+      "block": 158948050
     },
     "registry": {
-      "transaction": "0xba6588e675e026d51ce557fbfb6ca28ee4fc7104873171dc47c9f12837a8167e",
-      "block": 158846023
+      "transaction": "0xf6ca92780936cbf220e74b39a36b52f59c705a6e4c633f8536b6f696293cf333",
+      "block": 158948012
     },
     "taxVault": {
-      "transaction": "0x208930034b4c99657342ba294577f265f4820b86874de79e776f807de98a0193",
-      "block": 158846050
+      "transaction": "0x97c643121a7986e757d4009c65e78c96dd5e31e18d8f63edba49460535333d94",
+      "block": 158948028
     }
   },
-  "hookSalt": "0x0000000000000000000000000000000000000000000000000000000000007c3d",
+  "hookSalt": "0x000000000000000000000000000000000000000000000000000000000000d3a1",
   "settings": {
     "tickSpacing": 200,
     "platformFeeBps": 100,
@@ -72,21 +72,22 @@
     "supportWidthSpacings": 10,
     "referenceRiseTicksPerMinute": 2,
     "referenceFallTicksPerMinute": 60000,
-    "buyBandTicks": 0
+    "buyBandTicks": 0,
+    "roundDelay": 300
   },
   "evmDeployment": {
     "chain": "robinhood-testnet",
-    "factory": "0x2EFeA813bAC6d4a868a4875E3976613dfDB95628",
-    "hook": "0xB5F7AD8Bd4141FEc06AC489AF30eB909fB8BEAec",
-    "registry": "0xe14973e5d98830be706b2613EeB7a07fDFF92F24",
-    "keys": "0x0CBA14A362209e6919fE65D570cBD4F203b9ad52",
-    "taxVault": "0xaD85cDF851F77d7c190F5c66fac6a0C5a9ec11De",
-    "distributor": "0xC080B50dF0024473b6Cd2cd546af2626F9Cc3a9A",
-    "fromBlock": 158846006,
+    "factory": "0x4376741dC70084Bc9c22936C73fE8c44c0136C2f",
+    "hook": "0x57E6071f6646d617E2e2B29BdBd5d78b284d2AEc",
+    "registry": "0x5336a1De559AD7e7A16730BCC2624265c5eB1043",
+    "keys": "0x878Af4E1FB407Dc96CeF4E194FDbe4B08B96FBc0",
+    "taxVault": "0x652C63cAAAE8D39dd2B8463864C82Bd55fd52607",
+    "distributor": "0x309289C333dDFcCF27584D9cc08AA29fA63e0062",
+    "fromBlock": 158948001,
     "destinations": {
-      "holders": "0x55A9ca2606931593F90D839DC345eb554929450d",
-      "burn": "0x1A27F2Ebc3eBa038058F3F03d7f1B712B954465F",
-      "liquidity": "0x82a45a1dD4A5798B5ec962E47D2206955eBAAD94"
+      "holders": "0xd8CC5fCf525b2b33082C9F6a9B5DA578986A9a99",
+      "burn": "0x937e7A966A1200368eaCB562d05f6588c156E037",
+      "liquidity": "0xf7B3016619353bF59E532eDcAacA16ed4D512760"
     }
   }
 }

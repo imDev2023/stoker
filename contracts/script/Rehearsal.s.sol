@@ -210,6 +210,12 @@ contract Rehearsal is RehearsalBase {
     function trade() external {
         _load();
         if (!_launched(burner)) revert StepNotReady("run launch first");
+        if (
+            !_openingFeeOver(standard) || !_openingFeeOver(reward) || !_openingFeeOver(stoke)
+                || !_openingFeeOver(burner)
+        ) {
+            revert StepNotReady("a coin is inside its Opening Fee's seconds: amounts read now would not be the ones sent; try again in half a minute");
+        }
         _approveRouter(traderKey, address(dollar));
         _approveRouter(traderKey, f.stockToken);
         _approveRouter(traderKey, standard.coin);

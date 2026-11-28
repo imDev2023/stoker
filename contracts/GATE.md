@@ -353,10 +353,10 @@ Proven on forks through the scripts themselves, on 2026-11-28 with the Round Del
 
 A fork's forge records now go to a folder of their own (`cache/fork-broadcast/`), and a fork's rehearsal makes throwaway keys unless `REHEARSAL_KEYS` names a directory: before, a fork of 46630 wrote over the live testnet run's latest records and read its real keys.
 
-On the testnet itself, since 2026-11-28: the first set, the nine contracts deployed from `8e80f16c` with the Round Delay's 24 hours still in their source, passed 76 checks on the chain and 79 with the three server keys held, and every source is verified on its explorer.
-Its rehearsal ran from `fund` to `rounds`, 92 transactions each read back with a successful receipt, and `report` found the books whole; issue #251 lists the transactions.
-Its rounds pay a day after they were posted, which is why the delay became a setting.
-The set is to be deployed there again with the file's 300 seconds, and that second set's rehearsal, `pay` included, is the one #251's list is to be made from: neither has happened on this tree, and until they have, no `pay` has run on a chain.
+On the testnet itself, on 2026-11-28, two sets.
+The first, the nine contracts deployed from `8e80f16c` with the Round Delay's 24 hours still in their source, passed 76 checks on the chain and 79 with the three server keys held, and its rehearsal ran from `fund` to `rounds`, 92 transactions; its rounds pay a day after they were posted, which is why the delay became a setting, and its `pay` was not waited for.
+The second, deployed from `67a97384` with the file's 300 seconds, passed the same 76 and 79, every source verified on the explorer by the one command, and its rehearsal ran whole: 93 transactions from `fund` to `pay`, each read back with a successful receipt, `pay` 5 minutes 38 seconds after the last root was posted, and `report` found the books whole with every pot paid out.
+Issue #251 lists the second set's transactions, and the first set's in an earlier comment.
 The factory's code, which the checks cannot compare, was read by hand on the first set: its creation transaction's input begins with that build's creation code byte for byte.
 
 ## 5. Static analysis

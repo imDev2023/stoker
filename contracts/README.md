@@ -2,9 +2,9 @@
 
 The Foundry workspace for Stoker on EVM chains (PRD #231, ADRs 0024 to 0030), apart from the site so it can be read, tested and verified on its own.
 Robinhood Chain (4663) is the first chain.
-The whole set is deployed on Robinhood Chain's testnet (46630) since 2026-11-28, its nine sources verified on the explorer, and the rehearsal has run there through its rounds (#251).
-That first set was built from `8e80f16c` with a Round Delay of 24 hours in its source, so its rounds pay a day after they were posted.
-Since the owner's word of 2026-11-28 the Round Delay is a setting of each deployment, 24 hours on every live chain and five minutes in the testnet's file; the set is to be deployed there again with it, so the rehearsal's last step does not wait a day, and until it is, the step that pays has run on forks alone.
+The whole set is deployed on Robinhood Chain's testnet (46630) since 2026-11-28, its nine sources verified on the explorer, and the whole rehearsal has run there, from its funding to the payment of its rounds (#251).
+That is the second set, built from `67a97384` with the testnet file's Round Delay of five minutes: since the owner's word of 2026-11-28 the Round Delay is a setting of each deployment, 24 hours on every live chain.
+The first set, built that morning from `8e80f16c` with 24 hours in its source, was rehearsed through its rounds and left there.
 Nothing here has been deployed to a mainnet.
 
 These contracts have not been audited by an independent firm (the owner's decision of 2026-11-22, ADR 0030).
@@ -508,8 +508,8 @@ The order of the first five contracts and the hook's salt are the same in both.
 Twenty-three refusals are asked of the chain by name inside the steps, as calls that send nothing.
 It ran whole on a fork of testnet 46630 on 2026-11-27: 94 transactions and 31.4M gas, the deployment's 16.6M among them, so one faucet claim of 0.01 ETH pays for it about thirty times over at the testnet's 0.01 gwei.
 And again on 2026-11-28 with the Round Delay a setting: 94 transactions and 31,515,631 gas, the deployment's 16,693,516 among them, the fork's clock moved the deployment's 300 seconds and 100 more before `pay`; with the clock moved 200, `pay` stops by name with the seconds still to run and sends nothing.
-On the testnet itself it ran on 2026-11-28 from `fund` to `rounds`: 92 transactions and 31.8M gas, the deployment's 16.6M among them, each read back from the chain with a successful receipt (issue #251 lists them), and `report` found the books whole.
-On that first set `pay` follows the 24 hours its Distributor has in its source; on a set deployed from the testnet's file it follows five minutes.
+On the testnet itself it ran whole on 2026-11-28, on the second set: 93 transactions from `fund` to `pay`, each read back from the chain with a successful receipt (issue #251 lists them), `pay` 5 minutes 38 seconds after the last root was posted, and `report` found the books whole with every pot paid out.
+The first set, with 24 hours in its Distributor's source, ran from `fund` to `rounds`, 92 transactions; its `pay` was not waited for.
 A Creator Lock's seven days are a fork's alone.
 A fork keeps its forge records under `cache/fork-broadcast/` and makes throwaway keys unless `REHEARSAL_KEYS` names a directory, so it neither writes over a live run's records nor reads its keys (gotcha 61).
 On a live chain a step's assertions are made in forge's simulation before anything is sent, so what proves a step there is its receipts and `report`.
@@ -1068,9 +1068,12 @@ A slice that adds heavy tests watches that step, not only the tests'.
 49. Forge names a script's record by its function and the chain alone (`broadcast/Rehearsal.s.sol/<chain id>/<step>-latest.json`), the same path for a fork of a chain and for the chain itself, and a run that stops in its simulation leaves the old file in place.
 `script/rehearse.sh` read such a file as the step's own until the review of #285: a step run early logged the earlier run's transactions and the script went on.
 A step's old record is removed before it runs, and a hash goes on an issue only once it has a receipt on the chain.
-50. On a live chain the wait before `tend` is the chain's, and it was not the fork's 20 minutes: on testnet 46630 it was 87 minutes after `trade`.
-`tend` waits until no price stands above its Reference Price, which follows a price upward at 2 ticks a minute.
-The buy inside the Opening Fee's seconds landed 3 seconds after its launch there and one block after it on the fork, so it paid a lower fee and lifted the second standard coin's price further; forty minutes after `trade` that price still stood 91 ticks above its Reference Price.
+50. A forge script reads its amounts in a simulation and then sends them as they were read, so a step started at the wrong moment sends other amounts than it would a moment later.
+On testnet 46630's first set `trade` was started a few seconds after the launches, inside their Opening Fee's 20 seconds: its simulated buys paid the fee and returned fewer coins, and the sells sized from them sold less than the buys that were really sent had bought (59% of the second standard coin's, 95% of the Reward Launch's).
+Prices stayed lifted, and `tend`, which waits until no price stands above its Reference Price (it follows a price upward at 2 ticks a minute), waited 87 minutes.
+On the second set `trade` started 40 seconds after the launches, every sell matched its buy to the unit, and `tend` ran at once.
+`trade` now stops by name while any coin is inside its Opening Fee's seconds.
+This gotcha first blamed the buy made inside those seconds for landing later than on a fork; it landed 3 seconds after its launch on both sets, with the same result to the unit.
 51. `lift` run inside the Tax Vault's 60 seconds after `tend` stops in its simulation and sends nothing: the burn it expects to be refused for its price is refused as `TooSoon` first.
 Wait a minute after `tend`, as the script's header says.
 52. A Blockscout explorer's answer to a submission is not the result, and its two routes do not agree.
@@ -1098,3 +1101,5 @@ Split the encode into steps in functions of their own; the names in the error ar
 61. Gotcha 49's other half: a fork of a chain wrote its forge records where the chain's own are (`broadcast/<script>/<chain id>/`), so a fork run after a live one replaced or removed the live run's `-latest` records (its dated copies stay).
 Since 2026-11-28 the fork targets of `script/deploy.sh` and `script/rehearse.sh` keep theirs under `cache/fork-broadcast/` (`FOUNDRY_BROADCAST`).
 `cache/deployments/<chain id>.pending.json` is still one file for a fork and a chain: it is a deployment's working record, and nothing reads it once the published one is assembled.
+62. On Robinhood Chain a receipt's `gasUsed` carries the cost of posting the transaction to the parent chain (`gasUsedForL1`), which moves with that chain's fee, so the gas of two runs cannot be compared.
+The same buy with the same result to the unit used 328,084 gas on testnet 46630's first set and 381,635 on its second, 53,551 of it `gasUsedForL1` where the first had none; the second set's whole rehearsal reads 41.8M gas against a fork's 31.5M for the same steps.
