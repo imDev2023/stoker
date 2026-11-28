@@ -253,7 +253,7 @@ test.describe("with the chain shown", () => {
       await panel.getByRole("button", { name: "50%", exact: true }).click();
       await expect(panel.getByText("You get about")).toBeVisible();
       await panel.getByRole("button", { name: "Review sell" }).click();
-      await expect(panel.getByRole("region", { name: "Review your trade" })).toContainText("Your wallet is asked three times: an approval of ANVL");
+      await expect(panel.getByRole("region", { name: "Review your trade" })).toContainText("Your wallet is asked three times: an approval of ANVL with no limit, once for this asset and never again, which only a permit you sign can spend");
       const sell = await signHeld("sell");
       const stockHeld = await evmBalance(STOCK.address, creator.address);
       sell.send();
@@ -600,6 +600,50 @@ test.describe("with the chain shown", () => {
       await panel.getByRole("button", { name: "Edit" }).click();
     }
     expect(wallet.requests).toHaveLength(0);
+    await page.setViewportSize(LOOKS[0].viewport);
+  });
+
+  // #253's review: criterion 8 asks for a baseline of every changed page, and the page of a coin on the chain and the
+  // board's row and card for one had none.
+  test("the page of a coin on the chain, and the board's row and card for it, at every look", async ({ page, context, baseURL }) => {
+    test.setTimeout(480_000);
+    // A name and a ticker no other flow launches: a copy's label would stand in the shot.
+    const launched = await launchEvmViaApi(await fundedEvmKey(), { name: "Tuyere Vent", symbol: "TUYR" });
+    await afterOpeningFee(launched.launchedAt);
+    // What a run draws afresh on these pages: times, addresses and figures in the mono, the chart once it has a trade,
+    // a row's five-minute change, and the statement's link.
+    const drawnAfresh = () => [...moving(page), page.locator('[data-chart]:not([data-chart="empty"])'), page.locator('[data-label="5m"]'), statement(tradePanel(page)).getByRole("link")];
+    for (const look of LOOKS) {
+      await setLook(page, context, baseURL, look);
+      await page.goto(`/coin/${launched.coin}`);
+      // The Copy Protection sentence changes when the stack's short window ends: the page is shot after it has.
+      await expect
+        .poll(async () => {
+          if (await page.getByText("Anyone may use this coin's name, ticker and image again.").isVisible()) return true;
+          await page.reload();
+          return false;
+        }, { timeout: 120_000, intervals: [2_000] })
+        .toBe(true);
+      await expect(fact(page.getByRole("main"), "Chain")).toHaveText(CHAIN_NAME);
+      await expect(fact(page.getByRole("main"), "Copy protection")).not.toContainText("that of");
+      await expect(tradePanel(page).getByText("Connect a wallet to trade.")).toBeVisible();
+      await expect(page.locator("article header img").first()).toHaveJSProperty("complete", true);
+      await settled(page);
+      await expect(page).toHaveScreenshot(`evm-coin-${look.name}.png`, { fullPage: true, mask: drawnAfresh() });
+
+      // The board, searched down to this coin: its row in the table, its card among the cards.
+      for (const [view, entry, name] of [
+        ["table", page.locator(`a[href="/coin/${launched.coin}"]`).first().locator("xpath=.."), "row"],
+        ["cards", page.locator("[data-coin-card]").filter({ has: page.locator(`a[href="/coin/${launched.coin}"]`) }), "card"],
+      ] as const) {
+        await page.goto(`/coins?view=${view}&q=Tuyere+Vent`);
+        await expect(entry).toHaveCount(1);
+        await expect(entry).toContainText("TUYR");
+        await expect(entry.locator("img").first()).toHaveJSProperty("complete", true);
+        await settled(page);
+        await expect(entry).toHaveScreenshot(`evm-board-${name}-${look.name}.png`, { mask: drawnAfresh() });
+      }
+    }
     await page.setViewportSize(LOOKS[0].viewport);
   });
 

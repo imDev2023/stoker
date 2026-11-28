@@ -91,7 +91,7 @@ export function CoinRow({ launch, now, platform }: { launch: LaunchSummary; now:
       <span className={styles.facts}>
       <span className={`${styles.num} ${styles.vol}`} data-label="Vol">{formatMarketValue(launch.market.volume24h, launch.quote)}</span>
       <span className={`${styles.num} ${styles.mcap}`} data-label="Cap">{launch.market.marketCap ? formatMarketValue(launch.market.marketCap, launch.quote) : "-"}</span>
-      <span className={styles.curve}>
+      <span className={status === "live" && isEvm(launch.chain) ? `${styles.curve} ${styles.noCurve}` : styles.curve}>
         {status === "live" && isEvm(launch.chain) ? (
           // A coin on an EVM chain (#253) has no curve: no progress is written until the board reads how far its price is (#256).
           <span className={styles.pct} title="Not graduated yet">-</span>

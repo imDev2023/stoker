@@ -481,7 +481,7 @@ export function EvmTradePanel({
                 </div>
               ))}
               <div className={`${styles.fee} ${styles.feeNote}`}>
-                <dt>Every fee is already taken out of what you get</dt>
+                <dt>Already taken out of what you get</dt>
                 <dd><Link href="/fees" className={styles.feeLink}>Every fee, explained</Link></dd>
               </div>
             </dl>
@@ -561,7 +561,9 @@ export function EvmTradePanel({
 
 /** What the review says the wallet will be asked for, by the step the API answered. */
 function askWords(step: PreparedEvmTrade["step"], paySymbol: string) {
-  if (step === "approve") return `Your wallet is asked three times: an approval of ${paySymbol}, once for this asset and never again, then a permit for this trade, which costs no gas, then the trade.`;
+  // The approval is of Uniswap's Permit2 and has no limit (#253's review: the screen says so), and what it lets move
+  // is only ever what a permit the trader signs names, which is this trade's amount.
+  if (step === "approve") return `Your wallet is asked three times: an approval of ${paySymbol} with no limit, once for this asset and never again, which only a permit you sign can spend; then a permit for this trade's amount alone, which costs no gas; then the trade.`;
   if (step === "permit") return "Your wallet is asked twice: a permit for this trade, which is a signature and costs no gas, then the trade.";
   return "Your wallet is asked once.";
 }

@@ -94,3 +94,7 @@ The text is the original's, one sentence a line.
 - A shot of the launch summary or the trade panel on an EVM chain masks what a run draws afresh: the unaudited statement's link (the factory's address), the launch's cost and the network fee, which hold fixed boxes in `screenshot.css`.
 - A regex `toHaveText` does not fold a no-break space, which the summary and the fee lines use between an amount and its ticker: match with `\s`.
 
+- The launch summary's "You get" for a First Buy in an ERC-20 is `launch-quote`'s figure, worked out before the coin has an address for the order of the pool's two currencies that the Quote Asset's address makes likelier.
+  The prepared launch's figure is the exact one, and in the other order the two differ by the pool's rounding (about one coin in twelve with CRWD): compare a wallet's coins with the prepare's answer (`page.waitForResponse`), never with the summary (#253's reviews, 2026-11-28: the flow failed on those coins).
+- The phone's Buy / Sell bar is drawn under 768px alone: a flow that needs it connects the wallet first and then narrows the window, since the wallet's menu is the desktop's.
+- A trade that takes an approval or a permit is prepared three times, and each later prepare must carry the review's floor: the buy and sell flow reads the requests (`page.on("request")`) rather than the figures, which do not differ while nothing else trades.
