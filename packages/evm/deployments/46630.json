@@ -82,6 +82,11 @@
     "keys": "0x0CBA14A362209e6919fE65D570cBD4F203b9ad52",
     "taxVault": "0xaD85cDF851F77d7c190F5c66fac6a0C5a9ec11De",
     "distributor": "0xC080B50dF0024473b6Cd2cd546af2626F9Cc3a9A",
-    "fromBlock": 158846006
+    "fromBlock": 158846006,
+    "destinations": {
+      "holders": "0x55A9ca2606931593F90D839DC345eb554929450d",
+      "burn": "0x1A27F2Ebc3eBa038058F3F03d7f1B712B954465F",
+      "liquidity": "0x82a45a1dD4A5798B5ec962E47D2206955eBAAD94"
+    }
   }
 }
