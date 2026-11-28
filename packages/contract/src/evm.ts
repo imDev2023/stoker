@@ -17,8 +17,9 @@ export const EvmAddress = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "must be an EV
 /** A transaction's hash, or a Uniswap v4 pool's id. */
 export const EvmHash = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "must be 32 bytes of hex");
 const hexData = z.string().regex(/^0x([0-9a-fA-F]{2})*$/, "must be hex data");
-const raw = z.string().regex(/^\d+$/, "must be a raw integer amount");
-const positiveRaw = z.string().regex(/^[1-9]\d*$/, "must be a whole number of raw units, more than zero");
+// No amount on a chain has more than a uint256's 78 digits, so nothing longer is ever parsed into one.
+const raw = z.string().regex(/^\d{1,78}$/, "must be a raw integer amount");
+const positiveRaw = z.string().regex(/^[1-9]\d{0,77}$/, "must be a whole number of raw units, more than zero");
 
 /** The address that stands for a chain's native asset wherever a Quote Asset is named (the Quote Registry's own rule). */
 export const EVM_NATIVE = "0x0000000000000000000000000000000000000000";
@@ -274,6 +275,14 @@ export const PrepareEvmTradeRequest = EvmTradeQuoteQuery.extend({
   mint: EvmAddress,
   trader: EvmAddress,
   permit: EvmTradePermit.optional(),
+  /**
+   * The least this trade may deliver, taken from the answer its trader reviewed (that answer's `quote.minAmountOut`).
+   * A trade that needs an approval or a permit is prepared again after each, at a later block and a later price: with
+   * this the transaction carries the reviewed floor, never one worked out afresh from a price that moved meanwhile, and
+   * the request is refused (409) when that price would already deliver less. Left out, the floor is this answer's own
+   * `amountOut` less the slippage.
+   */
+  minAmountOut: positiveRaw.optional(),
 }).refine((r) => r.referrer?.toLowerCase() !== r.trader.toLowerCase(), { message: "a trader can't refer themselves", path: ["referrer"] });
 export type PrepareEvmTradeRequest = z.infer<typeof PrepareEvmTradeRequest>;
 

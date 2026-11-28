@@ -1,12 +1,12 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { TransactionReceiptNotFoundError, type Hex } from "viem";
 import type { EvmTransactionReport } from "@launchpad/contract";
-import { chainCursors, jobLocks } from "@launchpad/db";
+import { chainCursors, indexerFailures, jobLocks } from "@launchpad/db";
 import { indexers } from "../chains/indexers";
 import type { AppEnv } from "../env";
-import { runJob } from "../jobs";
+import { JobFailure, runJob } from "../jobs";
 import { evmContext, reading } from "./context";
 
 /**
@@ -21,6 +21,11 @@ import { evmContext, reading } from "./context";
  *   every earlier transaction is then answered from the cursor alone, with no run.
  * - A run is the Indexer's own through its one interface, under the Indexer's lease: never two at once, never beside
  *   the cron's, and no more than its own budget of ranges and seconds. It does only work the next scheduled run would.
+ * - No run starts while the Indexer is trying a transaction again (#279): it would stop on that transaction as every
+ *   run does, and each run counts against that transaction's tries, which are the schedule's, a minute apart, so that
+ *   a provider's bad moment can pass. Reports, which a site sends every second or two, would set it aside in a minute.
+ * - A run that stops on a transaction is a failed run on the operator's list, as the schedule's is (`runIndexers`),
+ *   never a success that closes the Indexer's alert for the next scheduled run to raise again.
  */
 export async function reportEvmTransaction(c: Context<AppEnv>, hash: Hex, chain: string): Promise<{ report: EvmTransactionReport; launched: number }> {
   const x = evmContext(c, chain);
@@ -47,17 +52,33 @@ export async function reportEvmTransaction(c: Context<AppEnv>, hash: Hex, chain:
   // A run under way will write it, or the next report will: no second run, and no skipped run on the operator's list.
   const [busy] = await db.select({ job: jobLocks.job }).from(jobLocks).where(and(eq(jobLocks.job, "indexer"), gt(jobLocks.expiresAt, sql`now()`))).limit(1);
   if (busy) return answer("pending", block);
+  const [retrying] = await db
+    .select({ transaction: indexerFailures.transaction })
+    .from(indexerFailures)
+    .where(and(eq(indexerFailures.chain, config.chain), eq(indexerFailures.factory, config.factory), isNull(indexerFailures.resolvedAt), isNull(indexerFailures.setAsideAt)))
+    .limit(1);
+  if (retrying) return answer("pending", block);
   const indexer = indexers(c.env, c.get("cfg")).indexers.find((i) => i.info.chain === config.chain);
   if (!indexer?.run) return answer("pending", block);
   const run = indexer.run;
   let launched = 0;
+  let stopped = false;
   await runJob(db, "indexer", async () => {
     const written = await run(db);
     launched = written.launched;
+    if (written.failed) {
+      stopped = true;
+      throw new JobFailure(
+        `${config.chain}: stopped on transaction ${written.failed.hash} to read it again (run ${written.failed.attempts} on it): ${written.failed.error}`,
+        { chains: [written] },
+      );
+    }
     return { chains: [written] };
   }, { exclusive: true }).catch((e: unknown) => {
-    // The run's failure is on the operator's list (`runJob`); the site is told to ask again.
+    // The run's failure is on the operator's list (`runJob`).
     console.error(`indexing ${config.chain} for a reported transaction failed: ${(e as Error).message}`);
+    // Stopped on a transaction it will read again: everything before it is written, and the reported one waits its turn.
+    if (stopped) return;
     throw new HTTPException(503, { message: `${config.profile.name} could not be read just now. Try again.` });
   });
   return answer((await passed()) ? "indexed" : "pending", block, launched);

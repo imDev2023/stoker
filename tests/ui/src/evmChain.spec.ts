@@ -144,7 +144,9 @@ test.describe("with the chain shown", () => {
       await expect(page.getByText(`Paying in ${STOCK.symbol} takes a permit and a transaction, so your wallet asks twice.`, { exact: false })).toBeVisible();
       expect(wallet.requests).toHaveLength(0);
 
+      const preparing = page.waitForResponse((res) => res.request().method() === "POST" && new URL(res.url()).pathname === "/v1/launches/prepare" && res.ok());
       await signButton(page).click();
+      const prepared = BigInt(((await (await preparing).json()) as { firstBuy: { coinsOut: string } }).firstBuy.coinsOut);
       await page.waitForURL(/\/coin\/0x[0-9a-fA-F]{40}$/, { timeout: 120_000 });
       coin = new URL(page.url()).pathname.split("/").pop()!;
 
@@ -163,8 +165,18 @@ test.describe("with the chain shown", () => {
       expect(launch).toMatchObject({ chain: "robinhood", name: "Anvil Spark", symbol: "ANVL", creator: creator.address, createdSignature: wallet.sent[0] });
       expect(launch.quote.mint.toLowerCase()).toBe(STOCK.address.toLowerCase());
 
-      // The wallet holds exactly the coins the summary said the First Buy gets, and paid exactly the First Buy.
-      expect(await evmBalance(coin, creator.address)).toBe(coinsOut);
+      // The wallet holds exactly the coins the prepared launch said the First Buy gets, and paid exactly the First Buy.
+      // The summary's figure is asked before the coin has an address, and the pool's two currencies stand in the order
+      // of their addresses, each order rounding on its own: the summary assumes the order the Quote Asset's address
+      // makes likelier (`launch-quote`). In that order it is the prepared figure to the unit; in the other, which this
+      // Stock Token's address gives about one coin in twelve, it differs by that rounding alone, far under anything the
+      // page writes (#253's review: the flow compared the wallet with the summary and failed on those coins).
+      expect(await evmBalance(coin, creator.address)).toBe(prepared);
+      const assumedQuoteFirst = BigInt(STOCK.address) < 1n << 159n;
+      const quoteFirst = BigInt(STOCK.address) < BigInt(coin);
+      if (quoteFirst === assumedQuoteFirst) expect(coinsOut).toBe(prepared);
+      else expect(coinsOut > prepared ? coinsOut - prepared : prepared - coinsOut).toBeLessThan(10n ** 10n);
+      expect(units(coinsOut, COIN_DECIMALS, 0)).toBe(units(prepared, COIN_DECIMALS, 0));
       expect(await evmBalance(STOCK.address, creator.address)).toBe(STOCK_FUNDS - FIRST_BUY.raw);
       await expectNoHorizontalOverflow(page);
     });
@@ -179,6 +191,12 @@ test.describe("with the chain shown", () => {
       await expect(panel.getByRole("button", { name: "Review buy" })).toBeVisible();
       await expect(panel.getByText(/^Balance/)).toHaveText(`Balance ${units(STOCK_FUNDS - FIRST_BUY.raw, STOCK.decimals, 4)} ${STOCK.symbol}`);
 
+      /** Every prepare of a trade the page sends, in order: a review's, then one after the approval and one with the permit. */
+      const prepares: { minAmountOut?: string }[] = [];
+      page.on("request", (req) => {
+        if (req.method() === "POST" && new URL(req.url()).pathname === "/v1/trades/prepare") prepares.push(req.postDataJSON() as { minAmountOut?: string });
+      });
+
       /**
        * Walks the wallet through a trade's three asks (an approval of the asset, once; the trade's permit; the trade),
        * holding each so the panel's words for it can be read, and answers what the panel quoted once the trade itself
@@ -186,6 +204,10 @@ test.describe("with the chain shown", () => {
        */
       async function signHeld(action: "buy" | "sell") {
         const asked = wallet.requests.length;
+        const floor = panel.locator("[data-min-amount-out]");
+        const reviewed = (await floor.getAttribute("data-min-amount-out"))!;
+        const reviews = prepares.length;
+        expect(prepares[reviews - 1]!.minAmountOut).toBeUndefined();
         const approval = wallet.holdNext();
         await panel.getByRole("button", { name: `Sign and ${action}` }).click();
         await expect(panel.getByRole("button", { name: "Approve in your wallet…" })).toBeVisible({ timeout: 60_000 });
@@ -196,6 +218,10 @@ test.describe("with the chain shown", () => {
         permit.release();
         await expect(panel.getByRole("button", { name: "Confirm in your wallet…" })).toBeVisible({ timeout: 60_000 });
         expect(methods(wallet).slice(asked)).toEqual(["eth_sendTransaction", "eth_signTypedData_v4", "eth_sendTransaction"]);
+        // The trade is prepared again after the approval and with the permit, each time as the reviewed trade's next
+        // step: it names the floor the review showed, so that is the floor the transaction carries and the panel shows.
+        expect(prepares.slice(reviews).map((p) => p.minAmountOut)).toEqual([reviewed, reviewed]);
+        await expect(floor).toHaveAttribute("data-min-amount-out", reviewed);
         const quoted = BigInt((await panel.locator("[data-amount-out]").getAttribute("data-amount-out"))!);
         return { quoted, send: () => trade.release() };
       }
@@ -351,6 +377,35 @@ test.describe("with the chain shown", () => {
     expect(wallet.requests).toHaveLength(0);
   });
 
+  // #253's review: the phone's Buy / Sell bar changed the side under a trade already reviewed, and the sign button, by
+  // then reading "Sign and sell", went on to prepare and send a trade nobody had read.
+  test("the phone's Buy / Sell bar drops a trade under review, so the wallet is only ever asked for the trade the review shows", async ({ page }) => {
+    test.setTimeout(180_000);
+    const launched = await launchEvmViaApi(await fundedEvmKey(), { name: "Tongs Rest", symbol: "TONG" });
+    await afterOpeningFee(launched.launchedAt);
+    const wallet = await installEvmWallet(page, await fundedEvmKey());
+    await page.goto(`/coin/${launched.coin}`);
+    const panel = tradePanel(page);
+    await connectEvmTestWallet(page, panel.getByRole("button", { name: "Connect wallet" }));
+    await expect(panel.getByRole("button", { name: "Review buy" })).toBeVisible();
+    // The bar is the phone's: the window narrows with the wallet connected.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const bar = page.locator("[data-trade-bar]");
+    await expect(bar.getByRole("button", { name: "Sell" })).toBeVisible();
+
+    await panel.getByLabel("You pay").fill("0.01");
+    await panel.getByRole("button", { name: "Review buy" }).click();
+    const review = panel.getByRole("region", { name: "Review your trade" });
+    await expect(review.getByRole("button", { name: "Sign and buy" })).toBeEnabled();
+
+    await bar.getByRole("button", { name: "Sell" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /^Sign and/ })).toHaveCount(0);
+    await expect(panel.getByRole("group", { name: "Buy or sell" }).getByRole("button", { name: "Sell" })).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.getByLabel("You pay")).toHaveValue("");
+    expect(wallet.requests).toHaveLength(0);
+  });
+
   test("the unaudited statement is in the launch summary and in the trade panel, word for word, as plain text with the link to the verified source", async ({ page }) => {
     test.setTimeout(180_000);
     const { contracts } = await launchOptions();
@@ -401,13 +456,19 @@ test.describe("with the chain shown", () => {
       if (named) expect(found.names.length).toBeGreaterThan(0);
     }
 
+    /** Where the chain is chosen or stated as a fact there is nothing drawn beside its name at all, named after it or not. */
+    const expectNothingDrawn = async (scope: Locator) => expect(scope.locator("img, svg, picture, canvas, [role=img]")).toHaveCount(0);
+
     await openLaunchForm(page);
     await connectOnPage(page);
     await expect(signButton(page)).toBeVisible();
     await expectPlainTextAlone(true);
+    await expectNothingDrawn(chainChoice(page));
+    await expectNothingDrawn(fact(summary(page), "Chain"));
 
     await page.goto(`/coin/${launched.coin}`);
     await expect(fact(page.getByRole("main"), "Chain")).toHaveText(CHAIN_NAME);
+    await expectNothingDrawn(fact(page.getByRole("main"), "Chain"));
     await expect(statement(tradePanel(page))).toBeVisible();
     await expectPlainTextAlone(true);
 

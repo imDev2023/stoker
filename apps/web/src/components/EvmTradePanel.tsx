@@ -18,10 +18,12 @@ import styles from "./TradePanel.module.css";
 
 /** What the wallet is asked for: to let Permit2 move the asset (once per asset), to sign this trade's permit, or the trade itself. */
 type Ask = "approve" | "permit" | "trade";
+/** What a trade was prepared with: the review keeps it, so every later step is of the trade under review and of no other. */
+type TradeRequest = { mint: string; trader: string; side: TradeSide; amount: string; slippageBps: number; referrer?: string };
 type Step =
   | { kind: "editing" }
   | { kind: "preparing" }
-  | { kind: "reviewing"; prepared: PreparedEvmTrade }
+  | { kind: "reviewing"; prepared: PreparedEvmTrade; request: TradeRequest }
   | { kind: "signing"; prepared: PreparedEvmTrade; ask: Ask }
   | { kind: "confirming"; prepared: PreparedEvmTrade; ask: "approve" | "trade" };
 /**
@@ -108,6 +110,8 @@ export function EvmTradePanel({
 
   /** The newest read of the balances: an older one that answers after it is dropped. */
   const balanceRead = useRef(0);
+  /** A trade is being signed and sent: a second press of the same button, before the first has drawn, starts nothing. */
+  const sending = useRef(false);
 
   /**
    * Reads the wallet's balances from the API. After a trade, `minBlock` is the block its receipt names: an answer read
@@ -199,13 +203,18 @@ export function EvmTradePanel({
     next();
   }
 
-  // The phone's bar chooses the side as a press on the panel's own control would.
+  // The phone's bar chooses the side as a press on the panel's own control would: never while a trade is being
+  // prepared, signed or confirmed, when the panel's own control is off too, and a trade under review is dropped with
+  // the press, so the wallet is only ever asked for the trade the review shows.
   useEffect(() => {
     if (!sideRequest) return;
+    if (step.kind !== "editing" && step.kind !== "reviewing") return;
     setError(null);
     setDone(null);
+    setStep({ kind: "editing" });
     setSide(sideRequest.side);
     setAmountText("");
+    // `step` is read as it stood when the bar was pressed; the press alone runs this.
   }, [sideRequest]);
 
   /** The check before every send and every signature: the wallet must be on the coin's own chain at that moment. */
@@ -213,14 +222,15 @@ export function EvmTradePanel({
     if ((await evm!.readChainId()) !== options.chainId) throw new WrongNetwork();
   }
 
-  const request = (trader: string, raw: bigint) => ({ mint: launch.mint, trader, side, amount: raw.toString(), slippageBps, ...(referral ? { referrer: referral } : {}) });
+  const request = (trader: string, raw: bigint): TradeRequest => ({ mint: launch.mint, trader, side, amount: raw.toString(), slippageBps, ...(referral ? { referrer: referral } : {}) });
 
   async function review() {
     if (!evm || !wallet || amount === null) return;
     setStep({ kind: "preparing" });
     try {
       await onRightChain();
-      setStep({ kind: "reviewing", prepared: await prepareEvmTrade(request(wallet, amount)) });
+      const asked = request(wallet, amount);
+      setStep({ kind: "reviewing", prepared: await prepareEvmTrade(asked), request: asked });
     } catch (e) {
       setError(e instanceof WrongNetwork ? `Your wallet is on another network. Switch it to ${options.name}, then try again.` : words(e, "Something went wrong preparing the trade. Try again in a moment."));
       setStep({ kind: "editing" });
@@ -234,10 +244,25 @@ export function EvmTradePanel({
     return { coins: coins > 0n ? coins.toString() : null, quote: paid === null || paid === 0n ? null : abs(paid).toString() };
   }
 
-  async function signAndSend(first: PreparedEvmTrade) {
+  /** One trade at a time: the button is disabled once the step is drawn, and this holds a press that comes before that. */
+  async function signAndSend(first: PreparedEvmTrade, reviewed: TradeRequest) {
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      await send(first, reviewed);
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  async function send(first: PreparedEvmTrade, reviewed: TradeRequest) {
     if (!evm || !wallet) return;
-    const trader = wallet;
-    const body = request(trader, BigInt(first.quote.amountIn));
+    const trader = reviewed.trader;
+    // Every later step is prepared with what the review was prepared with, and with the floor it showed: the chain then
+    // enforces "at least" as the trader read it, however long the approval and the permit took.
+    const body = { ...reviewed, minAmountOut: first.quote.minAmountOut };
+    // The buttons are off from the press on, before the wallet has answered anything.
+    setStep({ kind: "signing", prepared: first, ask: first.step });
     const stop = (message: string) => {
       setError(message);
       void refreshBalances();
@@ -495,12 +520,15 @@ export function EvmTradePanel({
               <button type="button" className="button button-ghost button-lg" onClick={() => setStep({ kind: "editing" })} disabled={step.kind !== "reviewing"}>
                 Edit
               </button>
-              <button type="button" className={`button button-primary button-lg ${styles.primary}`} onClick={() => void signAndSend(r)} disabled={step.kind !== "reviewing"}>
+              <button
+                type="button" className={`button button-primary button-lg ${styles.primary}`} disabled={step.kind !== "reviewing"}
+                onClick={() => step.kind === "reviewing" && void signAndSend(step.prepared, step.request)}
+              >
                 {step.kind === "signing"
                   ? step.ask === "approve" ? "Approve in your wallet…" : step.ask === "permit" ? "Sign the permit in your wallet…" : "Confirm in your wallet…"
                   : step.kind === "confirming"
                     ? step.ask === "approve" ? "Approving…" : "Confirming…"
-                    : side === "buy" ? "Sign and buy" : "Sign and sell"}
+                    : r.quote.side === "buy" ? "Sign and buy" : "Sign and sell"}
               </button>
             </div>
           </div>

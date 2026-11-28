@@ -10,7 +10,7 @@ import { env } from "./client";
 import { freePort, startApi } from "@launchpad/stack";
 import { balanceOf, clients, evmWallet, launchCoin, listQuote, runIndexer, type EvmLaunch } from "./evm";
 import {
-  afterOpeningFee, balancesOf, blockTimeOf, creditOf, feeEvents, fundFromPoolManager, launchWithoutDelay, listQuoteWithCap, prepareResponse, prepareTrade, quoteOf,
+  afterOpeningFee, balancesOf, blockTimeOf, creditOf, feeEvents, floorsOf, fundFromPoolManager, launchWithoutDelay, listQuoteWithCap, prepareResponse, prepareTrade, quoteOf,
   quoteResponse, refusal, revertSelectorOf, send, setProtocolFee, setStockBlocked, setStockPaused, sign, termsOf, tradeThroughApi,
 } from "./evm-trade-helpers";
 
@@ -270,6 +270,50 @@ describe.skipIf(!hasEvm)("EVM chain: a coin on the Robinhood Chain fork is quote
     const coins = await balanceOf(standard.coin, trader.address);
     expect(coins).toBeLessThan(BigInt(loose.quote.amountOut));
     expect(coins >= BigInt(loose.quote.minAmountOut)).toBe(true);
+  });
+
+  // #253's review: a trade that needs an approval or a permit is prepared again after each, and each answer worked its
+  // floor out afresh, so a price that fell while the wallet signed lowered "at least" with nothing shown.
+  test("a trade prepared again after its review keeps the review's floor in the transaction, and is refused once the price has moved past it", async () => {
+    const trader = await evmWallet();
+    const other = await evmWallet();
+    const trade = { side: "buy", amount: 10n ** 16n, slippageBps: 100 } as const;
+    const reviewed = await prepareTrade(trader.address, standard.coin, trade);
+    const floor = BigInt(reviewed.quote.minAmountOut);
+
+    // Another wallet buys a little first: the price moves against the trade, inside its slippage.
+    expect((await tradeThroughApi(other, standard.coin, { side: "buy", amount: 10n ** 15n })).receipt.status).toBe("success");
+    const afresh = await prepareTrade(trader.address, standard.coin, trade);
+    const again = await prepareTrade(trader.address, standard.coin, { ...trade, minAmountOut: floor });
+    expect(BigInt(again.quote.amountOut)).toBeLessThan(BigInt(reviewed.quote.amountOut));
+    expect(BigInt(again.quote.amountOut) >= floor).toBe(true);
+    // Prepared afresh, the floor follows the price down. Prepared as the reviewed trade's next step, it stays where the
+    // review put it: in the answer, and in the transaction's swap and its taking, where the router enforces it.
+    expect(BigInt(afresh.quote.minAmountOut)).toBeLessThan(floor);
+    expect(floorsOf(afresh.transaction!)).toEqual({ swap: BigInt(afresh.quote.minAmountOut), take: BigInt(afresh.quote.minAmountOut) });
+    expect(again.quote.minAmountOut).toBe(floor.toString());
+    expect(floorsOf(again.transaction!)).toEqual({ swap: floor, take: floor });
+
+    // A larger buy moves the price past the reviewed floor: the reviewed trade's next step is refused in words, before
+    // the wallet is asked for anything, while a new review of the same trade is answered as any trade is.
+    expect((await tradeThroughApi(other, standard.coin, { side: "buy", amount: 10n ** 17n })).receipt.status).toBe("success");
+    expect(await refusal(await prepareResponse(trader.address, standard.coin, { ...trade, minAmountOut: floor }))).toMatchObject({
+      status: 409, error: "The price moved past your slippage limit before the trade could be sent, so nothing was traded. Check the new quote and try again.",
+    });
+    expect(BigInt((await prepareTrade(trader.address, standard.coin, trade)).quote.amountOut)).toBeLessThan(floor);
+    // And the transaction that carried the reviewed floor, sent late, is refused by the chain.
+    const late = await send(trader, again.transaction!);
+    expect(late.status).toBe("reverted");
+    expect(await revertSelectorOf(late.transactionHash)).toBe(toFunctionSelector("V4TooLittleReceived(uint256,uint256)"));
+    expect(await balanceOf(standard.coin, trader.address)).toBe(0n);
+    // A floor is an amount: nothing else is read as one.
+    for (const bad of ["0", "-1", "1.5", "0x10"]) {
+      const res = await fetch(`${env().apiUrl}/v1/trades/prepare`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mint: standard.coin, trader: trader.address, side: "buy", amount: trade.amount.toString(), minAmountOut: bad }),
+      });
+      expect(res.status, bad).toBe(400);
+    }
   });
 
   test("a trade prepared and sent some seconds later lands with the gas it was given, on a taxed pool whose Reference Price that second writes", async () => {

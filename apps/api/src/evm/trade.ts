@@ -361,7 +361,8 @@ function permitTypedData(x: EvmContext, asset: Address, d: Omit<EvmTradePermit, 
  * POST /v1/trades/prepare for a coin on an EVM chain: the next thing the trader's wallet does, with the quote of the
  * same read. A buy with the chain's native asset is the trade at once. Paying with an ERC-20 (a buy with a Stock Token
  * or a stablecoin, every sell) goes through Permit2: one approval per asset, then a signature for this trade's amount
- * alone, then the trade carrying it, so nothing can move the asset but what the trader signed.
+ * alone, then the trade carrying it, so nothing can move the asset but what the trader signed. Each later call names
+ * the floor of the first (`minAmountOut`), so the chain enforces what the trader reviewed.
  */
 export async function prepareEvmTrade(c: Context<AppEnv>, sent: unknown): Promise<Response> {
   const body = PrepareEvmTradeRequest.safeParse(sent);
@@ -371,6 +372,16 @@ export async function prepareEvmTrade(c: Context<AppEnv>, sent: unknown): Promis
   const { x } = coin;
   const trader = checksum(r.trader.toLowerCase());
   const t = await readTrade(c.get("cfg"), coin, r, trader);
+  // A trade its trader has reviewed keeps the floor that review showed. An approval and a permit take a wallet a while,
+  // and each is followed by a new read at a later price: a floor worked out from it afresh would let the trade deliver
+  // less than "at least" said, by as much as the price fell meanwhile, with nothing shown.
+  if (r.minAmountOut !== undefined) {
+    const floor = BigInt(r.minAmountOut);
+    if (BigInt(t.quote.amountOut) < floor) {
+      throw new HTTPException(409, { message: "The price moved past your slippage limit before the trade could be sent, so nothing was traded. Check the new quote and try again." });
+    }
+    t.quote.minAmountOut = floor.toString();
+  }
   const wallet = t.wallet!;
   const amountIn = BigInt(t.quote.amountIn);
   const { universalRouter: router, permit2 } = x.config.profile.uniswap;

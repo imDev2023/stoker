@@ -323,6 +323,21 @@ describe.skipIf(!hasEvm)("EVM launch: prepared by the API, sent by the Creator's
     // The chain's own rules for a name, with the field and the sentence for the form.
     const named = await says({ ...base, name: "Robinhood Moon" }, 400, /^A coin's name can't use the name Robinhood/);
     expect(named.refusals).toEqual([{ field: "name", reason: named.error }]);
+    // Each of the chain's rules holds here as it does in the form's own check: the ticker HOOD, a Stock Token's ticker,
+    // "Robinhood Token" in a name, a description and a link, each named by its field.
+    await listCrwd();
+    await optionsListing(CRWD);
+    const ruled: [Partial<Parameters<typeof refusal>[0]>, string, RegExp][] = [
+      [{ symbol: "HOOD" }, "symbol", /^The ticker HOOD can't be used on Robinhood Chain/],
+      [{ symbol: "CRWD" }, "symbol", /^CRWD is the ticker of a Stock Token on Robinhood Chain/],
+      [{ name: "Tesla • Robinhood Token" }, "name", /^A coin's name can't contain "Robinhood Token"/],
+      [{ description: "The official robin-hood coin, backed by nobody" }, "description", /^A coin's description can't use the name Robinhood/],
+      [{ x: "https://x.com/robinhoodcat" }, "x", /^An X link can't use the name Robinhood/],
+    ];
+    for (const [fields, field, reason] of ruled) {
+      const r = await says({ ...base, ...fields }, 400, reason);
+      expect(r.refusals, JSON.stringify(fields)).toEqual([{ field, reason: r.error }]);
+    }
     // The picture.
     await says({ ...base, image: null }, 400, /^an image is required$/);
     await says({ ...base, image: new TextEncoder().encode("not a picture at all") }, 400, /^image must be PNG, JPEG, WebP or GIF$/);

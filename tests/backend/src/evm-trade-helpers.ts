@@ -1,14 +1,17 @@
 // What a trader's wallet does with the API on an EVM chain (#253): ask for a quote, prepare a trade, and send or sign
 // exactly what the API answered, on the test stack's fork of Robinhood Chain. Nothing here reaches into the API's
 // internals; what a test compares the answers with is read from the chain.
-import { erc20Abi, keccak256, parseAbi, parseEventLogs, toHex, type Address, type Hex, type TransactionReceipt } from "viem";
+import {
+  decodeAbiParameters, decodeFunctionData, erc20Abi, keccak256, parseAbi, parseAbiParameters, parseEventLogs, toHex, type Address, type Hex, type TransactionReceipt,
+} from "viem";
 import { EvmTradeQuote, EvmWalletBalances, PreparedEvmTrade, type EvmTransaction, type EvmTypedData } from "@launchpad/contract";
 import { iPoolManagerAbi, NATIVE, quoteRegistryAbi, ROBINHOOD_CHAIN, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
 import { env } from "./client";
 import { clients, evm, gasCost, SWAP_GAS, type EvmLaunch, type PoolKey } from "./evm";
 
 export type Trader = { key: Hex; address: Address };
-export type TradeParams = { side: "buy" | "sell"; amount: bigint; slippageBps?: number; referrer?: Address; referrerFeeBps?: number };
+/** `minAmountOut` is a prepare's alone: the floor of the trade already reviewed, which a later step of it names. */
+export type TradeParams = { side: "buy" | "sell"; amount: bigint; slippageBps?: number; referrer?: Address; referrerFeeBps?: number; minAmountOut?: bigint };
 type Permit = NonNullable<PreparedEvmTrade["permitDetails"]> & { signature: Hex };
 
 /** A trade's parameters as the query string and the JSON body carry them. */
@@ -18,6 +21,7 @@ const fields = (p: TradeParams) => ({
   ...(p.slippageBps === undefined ? {} : { slippageBps: p.slippageBps }),
   ...(p.referrer === undefined ? {} : { referrer: p.referrer }),
   ...(p.referrerFeeBps === undefined ? {} : { referrerFeeBps: p.referrerFeeBps }),
+  ...(p.minAmountOut === undefined ? {} : { minAmountOut: p.minAmountOut.toString() }),
 });
 
 export const quoteResponse = (coin: string, p: TradeParams) =>
@@ -56,6 +60,24 @@ export async function send(trader: Trader, tx: EvmTransaction): Promise<Transact
   if (tx.chainId !== ROBINHOOD_CHAIN.chainId) throw new Error(`the transaction is for chain ${tx.chainId}`);
   const hash = await clients().wallet(trader.key).sendTransaction({ to: tx.to as Address, data: tx.data as Hex, value: BigInt(tx.value), gas: BigInt(tx.gas) });
   return clients().public.waitForTransactionReceipt({ hash });
+}
+
+const routerAbi = parseAbi(["function execute(bytes commands, bytes[] inputs, uint256 deadline) payable"]);
+const swapParams = parseAbiParameters(
+  "((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, uint256 minHopPriceX36, bytes hookData)",
+);
+
+/**
+ * The two places a prepared trade carries its floor, read out of the transaction itself: the exact-in swap's
+ * `amountOutMinimum` and the least `TAKE_ALL` may take, both in the router's `V4_SWAP` input, which is its last.
+ */
+export function floorsOf(tx: EvmTransaction) {
+  const { args } = decodeFunctionData({ abi: routerAbi, data: tx.data as Hex });
+  const inputs = args[1];
+  const [, params] = decodeAbiParameters(parseAbiParameters("bytes, bytes[]"), inputs[inputs.length - 1]!);
+  const [swap] = decodeAbiParameters(swapParams, params[0]!);
+  const [, take] = decodeAbiParameters(parseAbiParameters("address, uint256"), params[2]!);
+  return { swap: swap.amountOutMinimum, take };
 }
 
 /** Signs prepared typed data as a wallet's `eth_signTypedData_v4` does: exactly what the API answered. */
