@@ -237,4 +237,7 @@
   }
   .track { width: 44px; }
   .curve { padding-left: 0; }
+  /* A coin with no curve (an EVM chain's, #253) keeps its cell in the desktop's grid, where a dash holds the column; in
+     the phone's one line of named figures a dash between two of them names nothing, so the cell is left out. */
+  .noCurve { display: none; }
 }
