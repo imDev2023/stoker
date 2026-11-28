@@ -3,7 +3,8 @@
 // the root, and a wallet's own claims with the call that makes each one. Roots posted by anyone else are listed too.
 import { Hono } from "hono";
 import { and, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
-import type { Address } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
+import { distributorAbi } from "@launchpad/evm";
 import type { EvmRewardClaims, EvmRewardRound, EvmRewardRoundSummary, EvmRewardRounds } from "@launchpad/contract";
 import { evmPostedRoots, evmQuoteAssets, evmRoundClaims, evmRounds, launches, type Db } from "@launchpad/db";
 import type { AppEnv } from "../env";
@@ -111,7 +112,20 @@ evmRewardRoutes.get("/chains/:chain/rewards/claims/:wallet", async (c) => {
       chain: chain.chain as EvmRewardClaims["claims"][number]["chain"], distributor: chain.distributor, round: round.round!, coin: round.mint, source: round.source,
       asset: { address: round.asset, decimals: round.assetDecimals }, amount: claim.amount, proof: proofOf.get(wallet.toLowerCase())!, status: claim.status, roundStatus: round.status,
       payableAt: iso(round.payableAt), paidHash: claim.paidHash,
+      transaction: claimTransaction(chain, round.round!, claim.wallet as Address, BigInt(claim.amount), proofOf.get(wallet.toLowerCase())!),
     });
   }
   return c.json({ wallet, claims } satisfies EvmRewardClaims);
 });
+
+/** A claim's own gas: the call, the payment (all the gas there is goes to a holder claiming for itself) and the proof's steps. */
+const CLAIM_GAS = 150_000n;
+const PROOF_STEP_GAS = 3_000n;
+
+/** One holder's claim as a transaction anyone may send: the payment always goes to the holder. */
+function claimTransaction(c: EvmChainConfig, round: number, holder: Address, amount: bigint, proof: Hex[]) {
+  return {
+    chainId: c.profile.chainId, to: c.distributor, value: "0", gas: (CLAIM_GAS + PROOF_STEP_GAS * BigInt(proof.length)).toString(),
+    data: encodeFunctionData({ abi: distributorAbi, functionName: "claim", args: [[{ round: BigInt(round), holder, amount, proof }]] }),
+  };
+}

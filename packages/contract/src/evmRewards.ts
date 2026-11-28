@@ -1,7 +1,7 @@
 // The Reward Engine on an EVM chain (#255, ADR 0029): each Reward Round's published figures, its Round Root and where it
 // stands, and a holder's own claims with the proof that lets anyone submit them.
 import { z } from "zod";
-import { EvmAddress, EvmChain, EvmHash } from "./evm";
+import { EvmAddress, EvmChain, EvmHash, EvmTransaction } from "./evm";
 
 const raw = z.string().regex(/^\d+$/, "must be a whole number of raw units");
 
@@ -86,6 +86,12 @@ export const EvmRewardClaim = z.object({
   roundStatus: EvmRoundStatus,
   payableAt: z.string().nullable(),
   paidHash: EvmHash.nullable(),
+  /**
+   * The wallet's own claim as a transaction to send as it is: `Distributor.claim` with this one claim, paid to the
+   * wallet whoever sends it. Its `gas` is a bound for one claim and its proof, not an estimate, since a claim inside its
+   * Round Delay cannot be estimated; it succeeds from `payableAt`.
+   */
+  transaction: EvmTransaction,
 });
 export const EvmRewardClaims = z.object({ wallet: EvmAddress, claims: z.array(EvmRewardClaim) });
 export type EvmRewardClaims = z.infer<typeof EvmRewardClaims>;

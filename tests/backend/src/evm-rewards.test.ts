@@ -220,11 +220,13 @@ describe.skipIf(!hasFork)("EVM chain: the Reward Engine with Round Roots, on a s
       expect((await clients().public.readContract({ address: evm()!.distributor, abi: distributorAbi, functionName: "roundOf", args: [BigInt(second)] })).paid).toBe(0n);
       // Erin claims her own with the proof the API publishes, and is paid.
       const mine = (await claimsOf(erin.address)).claims.find((c) => c.round === second)!;
-      expect(mine).toMatchObject({ status: "owed", distributor: evm()!.distributor });
+      expect(mine).toMatchObject({ status: "owed", distributor: evm()!.distributor, transaction: { to: evm()!.distributor, value: "0" } });
+      expect(mine.transaction.data).toBe(encodeFunctionData({ abi: distributorAbi, functionName: "claim", args: [[{ round: BigInt(second), holder: erin.address, amount: BigInt(mine.amount), proof: mine.proof as Hex[] }]] }));
       const erinBefore = await balanceOf(NATIVE, erin.address);
       const claimed = await clients().public.waitForTransactionReceipt({
         hash: await clients().wallet(erin.key).sendTransaction({
-          to: evm()!.distributor, data: encodeFunctionData({ abi: distributorAbi, functionName: "claim", args: [[{ round: BigInt(second), holder: erin.address, amount: BigInt(mine.amount), proof: mine.proof as Hex[] }]] }),
+          // The transaction the API publishes for her, sent as it is.
+          to: mine.transaction.to as Address, data: mine.transaction.data as Hex, gas: BigInt(mine.transaction.gas),
           maxFeePerGas: 200_000_000_000n, maxPriorityFeePerGas: 1n,
         }),
       });
