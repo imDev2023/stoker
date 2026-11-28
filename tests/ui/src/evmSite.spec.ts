@@ -54,7 +54,14 @@ async function settled(page: Page) {
 }
 
 /** What differs between runs: times, addresses, amounts drawn from a fresh wallet, and the avatars. */
-const moving = (page: Page) => ["time", ".mono:not(input)", "[data-avatar]", "[data-moving]"].map((s) => page.locator(s).filter({ visible: true }));
+const moving = (page: Page) => [
+  ...["time", ".mono:not(input)", "[data-avatar]", "[data-moving]", '[data-label="5m"]'].map((s) => page.locator(s).filter({ visible: true })),
+  // The chart once it has a trade (its clock ticks every second), and the statement's link, an address: as evmChain.spec.ts masks them.
+  page.locator('[data-chart]:not([data-chart="empty"])'),
+  page.locator("[data-unaudited] a"),
+  // The claim's amount grows every second of the chain's clock.
+  page.getByRole("region", { name: "Your Creator Lock" }).getByRole("button"),
+];
 
 /** A whole-page shot at each look, the moving parts masked. */
 async function shootAtEveryLook(page: Page, context: BrowserContext, baseURL: string | undefined, path: string, name: string, ready?: (page: Page) => Promise<void>) {
@@ -197,7 +204,8 @@ test.describe("with the chain shown", () => {
       // A share of trading is no fee: the trading-elsewhere sentence is read apart.
       const text = await page.getByRole("main").evaluate((main) => {
         const copy = main.cloneNode(true) as HTMLElement;
-        copy.querySelectorAll("[data-outside-share]").forEach((e) => e.remove());
+        // The controls aside too: the trade panel's slippage choices ("1%") are the trader's, never a fee.
+        copy.querySelectorAll("[data-outside-share], button").forEach((e) => e.remove());
         return copy.innerText ?? copy.textContent ?? "";
       });
       // A whole figure, never part of a longer one ("1%" inside "0.1%" or "31%").

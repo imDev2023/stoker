@@ -139,3 +139,10 @@ html {
   width: 11ch;
   vertical-align: bottom;
 }
+
+/* An EVM coin's Graduation strip carries its times inside a sentence ("it graduates at Nov 28, 2026, 9:10 PM UTC.",
+   "Graduated Nov 28, 2026, 9:10 PM UTC. It keeps trading..."), and so does /fees' chain section ("as of ...") (#256). */
+[data-graduation] time,
+[data-evm-fees] time {
+  width: 26ch;
+}
