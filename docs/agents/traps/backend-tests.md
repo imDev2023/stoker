@@ -78,3 +78,8 @@ The text is the original's, one sentence a line.
   Tests allow a wallet first: `allowAirdrops` in both suites' helpers, and the backend `prepare` helper does it unless `unlisted` is set.
 - The Reward Engine's job summary (`POST /v1/operator/jobs/reward-rounds`) covers every Reward Launch there is: a test reads its own coin's entries by mint, and runs the engine once first when it wants a run's `sold` or `paid` to be its coin's alone.
   A Quote Asset payout's sale is bounded by the market as it stands at that run, so compute the cap (`loadCurve`, 0.5% of `virtualBase - realBase`) right before the run that sells.
+- Before landing a lane's PR, read each new test's time in CI's `backend` log against its timeout (2026-11-28, #302): a test of PR #293 launched 101 coins on the fork, took 415 of its 600 seconds on the lane's green run, and timed out on the next run of the same sources, failing the test after it too, which started from what it left.
+  A test over half its timeout in CI fails by the runner; ask for the limit it works against as a setting of the stack, so it needs a handful of coins.
+  The same review missed that the fix had raised the limit the test relied on, so the test no longer failed without the fix: after any fix, ask which single line's removal turns its test red.
+- Three lanes' PRs called final were reviewed on 2026-11-28 and none could land as it stood; what the reviews kept finding is in `docs/agents/history.md` under that date.
+  A lane's final head goes stale the moment another PR lands: check `git merge-tree --write-tree origin/main <head>` before reading, and have the lane merge `main` in and prove again.
