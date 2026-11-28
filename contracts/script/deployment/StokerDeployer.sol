@@ -25,9 +25,9 @@ import {HoldersDestination} from "../../src/destinations/HoldersDestination.sol"
 ///         The order, and why it cannot be another:
 ///         1. `StokerKeys`, with the Admin's address.
 ///         2. `QuoteRegistry`, with the keys and the tick spacing.
-///         3. `Distributor`, for the Tax Vault's future address: the vault fixes the Distributor's address in
-///            turn, so one of the two is deployed for an address computed beforehand, and nothing on-chain
-///            checks it (`DeploymentChecks` does).
+///         3. `Distributor`, for the Tax Vault's future address and with the chain's Round Delay: the vault
+///            fixes the Distributor's address in turn, so one of the two is deployed for an address computed
+///            beforehand, and nothing on-chain checks it (`DeploymentChecks` does).
 ///         4. `TaxVault`, for the factory's future address and with the Distributor's.
 ///         5. `StokerFactory`, whose constructor checks the vault was made for it and deploys the hook at a
 ///            salt mined so the hook's address carries exactly its permission bits.
@@ -41,6 +41,9 @@ abstract contract StokerDeployer is CommonBase {
     struct Settings {
         uint256 chainId;
         string name;
+        /// Whether the file says the chain is a live one, where real value moves: the deployment's gate
+        /// holds such a chain to every decided figure, the Round Delay's 24 hours among them.
+        bool live;
         address poolManager;
         address admin;
         int24 tickSpacing;
@@ -56,6 +59,9 @@ abstract contract StokerDeployer is CommonBase {
         uint24 referenceRiseTicksPerMinute;
         uint24 referenceFallTicksPerMinute;
         uint24 buyBandTicks;
+        /// The Distributor's Round Delay in seconds (ADR 0029): 86,400 on a live chain; a testnet's may be
+        /// shorter, so a rehearsal does not wait a day.
+        uint256 roundDelay;
     }
 
     /// @notice One deployment of the set.
@@ -87,6 +93,7 @@ abstract contract StokerDeployer is CommonBase {
         string memory json = vm.readFile(path);
         s.chainId = vm.parseJsonUint(json, ".chainId");
         s.name = vm.parseJsonString(json, ".name");
+        s.live = vm.parseJsonBool(json, ".live");
         s.poolManager = vm.parseJsonAddress(json, ".poolManager");
         s.admin = vm.parseJsonAddress(json, ".admin");
         s.tickSpacing = SafeCast.toInt24(vm.parseJsonInt(json, ".tickSpacing"));
@@ -102,6 +109,7 @@ abstract contract StokerDeployer is CommonBase {
         s.referenceRiseTicksPerMinute = SafeCast.toUint24(vm.parseJsonUint(json, ".referenceRiseTicksPerMinute"));
         s.referenceFallTicksPerMinute = SafeCast.toUint24(vm.parseJsonUint(json, ".referenceFallTicksPerMinute"));
         s.buyBandTicks = SafeCast.toUint24(vm.parseJsonUint(json, ".buyBandTicks"));
+        s.roundDelay = vm.parseJsonUint(json, ".roundDelay");
     }
 
     /// @notice Deploys the whole set, every contract created by `deployer`: the broadcaster of a script, or the
@@ -117,7 +125,7 @@ abstract contract StokerDeployer is CommonBase {
 
         address vaultAt = vm.computeCreateAddress(deployer, nonce + 3);
         address factoryAt = vm.computeCreateAddress(deployer, nonce + 4);
-        d.distributor = new Distributor(d.keys, vaultAt);
+        d.distributor = new Distributor(d.keys, vaultAt, s.roundDelay);
         d.taxVault = new TaxVault(
             poolManager,
             factoryAt,

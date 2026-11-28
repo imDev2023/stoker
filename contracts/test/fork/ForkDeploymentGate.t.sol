@@ -21,7 +21,10 @@ contract ForkDeploymentGateTest is Test, DeploymentChecks {
         _quietChecks = true;
         Deployment memory d = _deployStokerSet(s, address(this));
         _checkDeployment(s, _loadDecided("script/config/decided.json"), d, address(this), KeysExpected.MayBeUnappointed);
-        assertEq(_checksMade, 76);
+        // A live chain's count: the Round Delay is held to the decided 24 hours as well as to the file.
+        assertTrue(s.live, "Robinhood Chain's file says it is live");
+        assertEq(_checksMade, 77);
+        assertEq(d.distributor.ROUND_DELAY(), 24 hours);
         assertEq(address(d.hook.poolManager()), 0x8366a39CC670B4001A1121B8F6A443A643e40951);
     }
 }

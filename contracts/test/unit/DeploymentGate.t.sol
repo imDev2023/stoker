@@ -64,16 +64,24 @@ contract DeploymentGateTest is Test, DeploymentChecks {
         return _deployStokerSet(settings_, address(this));
     }
 
-    /// The rehearsal deploys what mainnet will: the testnet's file carries the same figure for every setting,
-    /// and both carry the figures the ADRs fix.
+    /// The rehearsal deploys what mainnet will: the testnet's file carries the same figure for every setting
+    /// but one, and both carry the figures the ADRs fix. The one is the Round Delay (owner, 2026-11-28):
+    /// mainnet's file says it is live and carries the decided 24 hours; the testnet's says it is not live
+    /// and carries five minutes, so a rehearsal does not wait a day.
     function test_gate_theChainFilesCarryTheSameFigures_andTheDecidedOnes() public view {
         Settings memory main = _loadSettings("script/config/robinhood.json");
         Settings memory test = _loadSettings("script/config/robinhood-testnet.json");
         assertEq(main.chainId, 4663);
         assertEq(test.chainId, 46630);
         assertTrue(test.admin != address(0), "the rehearsal's test Admin");
-        // Every setting but the chain's own facts.
+        assertTrue(main.live, "Robinhood Chain's file says it is a live chain");
+        assertFalse(test.live, "the testnet's file says it is not");
+        assertEq(main.roundDelay, f.roundDelay, "a live chain's file carries the decided Round Delay");
+        assertEq(main.roundDelay, 24 hours);
+        assertEq(test.roundDelay, 5 minutes, "the testnet's Round Delay, as it was agreed");
+        // Every setting but the chain's own facts and the Round Delay.
         (main.chainId, main.name, main.admin) = (test.chainId, test.name, test.admin);
+        (main.live, main.roundDelay) = (test.live, test.roundDelay);
         assertEq(keccak256(abi.encode(main)), keccak256(abi.encode(test)), "the two files differ in a setting");
         assertEq(main.platformFeeBps, f.platformFeeBps);
         assertEq(main.creatorShareBps, f.creatorShareBps);
@@ -103,7 +111,8 @@ contract DeploymentGateTest is Test, DeploymentChecks {
     function test_gate_theSetAsDeployedPassesEveryCheck() public {
         Deployment memory d = _deployStokerSet(s, address(this));
         assertEq(_run(d, KeysExpected.MayBeUnappointed), 0);
-        assertEq(_checksMade, 76);
+        // A live chain's count: one check more than a testnet's, the Round Delay held to the decided one.
+        assertEq(_checksMade, 77);
         // Before the Admin has appointed them, the stricter check says which keys nobody holds.
         assertEq(_run(d, KeysExpected.AllAppointed), 3);
         assertTrue(_failed("the round key is held"));
@@ -113,8 +122,84 @@ contract DeploymentGateTest is Test, DeploymentChecks {
         _appoint(d, StokerKeys.Role.LadderKey, ladder);
         _appoint(d, StokerKeys.Role.Keeper, keeper);
         assertEq(_run(d, KeysExpected.AllAppointed), 0);
-        assertEq(_checksMade, 79);
+        assertEq(_checksMade, 80);
         _checkDeployment(s, f, d, address(this), KeysExpected.AllAppointed);
+    }
+
+    // ---------------------------------------------------------------- the Round Delay, a deployment's setting
+
+    /// The testnet's own file, with the two facts a local run cannot share.
+    function _testnetSettings() internal view returns (Settings memory t) {
+        t = _loadSettings("script/config/robinhood-testnet.json");
+        (t.chainId, t.poolManager, t.admin) = (s.chainId, s.poolManager, s.admin);
+    }
+
+    /// A live chain is held to the decided 24 hours whatever its file says (owner, 2026-11-28; ADR 0029): the
+    /// delay is fixed in the Distributor for good, and it is all the time the Guard has. The set is deployed
+    /// here as the file says, short, and the gate refuses it by name before a script would send anything.
+    function test_gate_aLiveChainWithAShortRoundDelayIsRefused_whateverItsFileSays() public {
+        assertTrue(s.live, "the settings here are Robinhood Chain's, a live chain's");
+        s.roundDelay = 5 minutes;
+        Deployment memory d = _deployStokerSet(s, address(this));
+        assertEq(d.distributor.ROUND_DELAY(), 5 minutes, "deployed as its file says");
+        assertEq(_run(d, KeysExpected.MayBeUnappointed), 1);
+        assertTrue(_failed("the Round Delay is the decided 24 hours: this chain is live (ADR 0029)"));
+        vm.expectRevert(abi.encodeWithSelector(DeploymentChecksFailed.selector, 1));
+        this.checkExternally(d);
+    }
+
+    /// Held to it exactly: a live chain's delay that is longer than the decided one is refused as well.
+    function test_gate_aLiveChainWithALongerRoundDelayIsRefused() public {
+        s.roundDelay = 48 hours;
+        Deployment memory d = _deployStokerSet(s, address(this));
+        assertEq(_run(d, KeysExpected.MayBeUnappointed), 1);
+        assertTrue(_failed("the Round Delay is the decided 24 hours: this chain is live (ADR 0029)"));
+    }
+
+    /// A chain whose file does not say it is live, a testnet, may carry a short delay: the set deployed from
+    /// the testnet's own file passes, with one check fewer than a live chain's, and the same file marked live
+    /// is refused, so the file's word and nothing else decides.
+    function test_gate_aTestnetMayCarryAShortRoundDelay_andTheSameFileMarkedLiveMayNot() public {
+        s = _testnetSettings();
+        assertFalse(s.live);
+        Deployment memory d = _deployStokerSet(s, address(this));
+        assertEq(d.distributor.ROUND_DELAY(), 5 minutes);
+        assertEq(_run(d, KeysExpected.MayBeUnappointed), 0);
+        assertEq(_checksMade, 76);
+        _appoint(d, StokerKeys.Role.RoundKey, round);
+        _appoint(d, StokerKeys.Role.LadderKey, ladder);
+        _appoint(d, StokerKeys.Role.Keeper, keeper);
+        assertEq(_run(d, KeysExpected.AllAppointed), 0);
+        assertEq(_checksMade, 79);
+
+        s.live = true;
+        assertEq(_run(d, KeysExpected.AllAppointed), 1);
+        assertTrue(_failed("the Round Delay is the decided 24 hours: this chain is live (ADR 0029)"));
+    }
+
+    /// On any chain the delay deployed is the file's: a Distributor made with another is refused by name,
+    /// and by that check alone, since its code is this build's with the delay it reports.
+    function test_gate_aRoundDelayThatIsNotTheFilesIsRefused() public {
+        s = _testnetSettings();
+        Settings memory deployed = s;
+        deployed.roundDelay = 10 minutes;
+        Deployment memory d = _deployStokerSet(deployed, address(this));
+        assertEq(_run(d, KeysExpected.MayBeUnappointed), 1);
+        assertTrue(_failed("the Round Delay is the settings file's"));
+        // A file whose own delay no Distributor would take still gets every failure named, never a revert.
+        s.roundDelay = 0;
+        assertEq(_run(d, KeysExpected.MayBeUnappointed), 1);
+        assertTrue(_failed("the Round Delay is the settings file's"));
+    }
+
+    /// A delay outside the Distributor's own bounds never deploys at all: nothing, or a wrong unit.
+    function test_gate_aRoundDelayOutsideTheDistributorsBoundsNeverDeploys() public {
+        s.roundDelay = 0;
+        vm.expectRevert(abi.encodeWithSelector(Distributor.InvalidRoundDelay.selector, 0));
+        this.deployExternally(s);
+        s.roundDelay = 86_400_000;
+        vm.expectRevert(abi.encodeWithSelector(Distributor.InvalidRoundDelay.selector, 86_400_000));
+        this.deployExternally(s);
     }
 
     function test_gate_aFailureRevertsTheScript() public {
@@ -134,7 +219,7 @@ contract DeploymentGateTest is Test, DeploymentChecks {
     /// address would refuse every deposit of the holders' part for good, and no constructor would say so.
     function test_gate_aDistributorMadeForAnotherVaultIsRefused() public {
         Deployment memory d = _deployStokerSet(s, address(this));
-        d.distributor = new Distributor(d.keys, makeAddr("anotherVault"));
+        d.distributor = new Distributor(d.keys, makeAddr("anotherVault"), s.roundDelay);
         assertGt(_run(d, KeysExpected.MayBeUnappointed), 0);
         assertTrue(_failed("distributor.taxVault() is the real Tax Vault"));
         assertTrue(_failed("taxVault.distributor() is the real Distributor"));

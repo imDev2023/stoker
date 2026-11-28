@@ -31,9 +31,11 @@ interface IFactoryHook {
 ///         is owed, with the total it owes; the total is reserved from that coin's pot in that asset at
 ///         once, so a root can never owe more than its own coin's pot holds, nor anything of another's.
 ///
-///         A root pays nothing during the Round Delay, 24 hours from its posting. During the delay the
-///         Guard (the Admin's power, ADR 0030) can cancel it, and what it reserved is free again in the
-///         coin's pot; the Guard can never post a root. After the delay anyone may submit a holder's claim,
+///         A root pays nothing during the Round Delay, counted from its posting: a setting of the
+///         deployment, fixed for good in the constructor, 24 hours on every live chain (ADR 0029; a
+///         testnet's deployment may be made with a shorter one, so a rehearsal does not wait a day). During
+///         the delay the Guard (the Admin's power, ADR 0030) can cancel it, and what it reserved is free again
+///         in the coin's pot; the Guard can never post a root. After the delay anyone may submit a holder's claim,
 ///         and the payment always goes to the holder. Each holder's payment in a batch is made on its own,
 ///         so a holder the asset refuses (a Stock Token's blocklist, its issuer's pause) stays owed without
 ///         stopping the others. A holder's claims for several rounds in a row are paid as one payment.
@@ -50,8 +52,17 @@ interface IFactoryHook {
 contract Distributor is IHoldersPart {
     using SafeERC20 for IERC20;
 
-    /// @notice How long a Round Root waits before it pays, and how long the Guard has to cancel it.
-    uint256 public constant ROUND_DELAY = 24 hours;
+    /// @notice The Round Delay: how long a Round Root waits before it pays, and how long the Guard has to
+    ///         cancel it, in seconds. A setting of the deployment (the chain's file under `script/config`),
+    ///         fixed for good in the constructor: nothing changes it afterwards. It is 24 hours on every live
+    ///         chain, which the deployment's gate holds a live chain to whatever its file says (ADR 0029).
+    uint256 public immutable ROUND_DELAY;
+    /// @notice The shortest Round Delay a deployment can be made with: never none, and long enough on any
+    ///         chain for a posted root to be read and cancelled by a call made at once.
+    uint256 public constant MIN_ROUND_DELAY = 1 minutes;
+    /// @notice The longest: a delay past it would be a mistake in a unit, and would keep every round from
+    ///         paying for longer than anyone decided, with no way to shorten it.
+    uint256 public constant MAX_ROUND_DELAY = 30 days;
 
     /// @notice The gas a native payment pushed to a holder carries, as the hook's native Payout Call
     ///         (#242): enough for a smart wallet's receive, too little to matter to the caller's batch. A
@@ -136,6 +147,8 @@ contract Distributor is IHoldersPart {
     event ClaimRefused(uint256 indexed round, address indexed holder, Currency asset, uint256 amount);
 
     error ZeroAddress();
+    /// @notice The Round Delay a deployment asked for is outside `MIN_ROUND_DELAY` to `MAX_ROUND_DELAY`.
+    error InvalidRoundDelay(uint256 roundDelay);
     error NotTaxVault();
     /// @notice An earnings deposit by anyone but the coin's own Creator Earnings Destination, as its Launch's
     ///         terms name it, or for a pool that is not ours.
@@ -165,10 +178,13 @@ contract Distributor is IHoldersPart {
     /// @param keys_ Where the round key and the Admin are read.
     /// @param taxVault_ The Tax Vault, the only depositor: deployed after this contract, at an address the
     ///        deployment computes beforehand, since the Tax Vault in turn fixes this contract's (#251).
-    constructor(StokerKeys keys_, address taxVault_) {
+    /// @param roundDelay_ The Round Delay in seconds, from the chain's settings file: 86,400 on a live chain.
+    constructor(StokerKeys keys_, address taxVault_, uint256 roundDelay_) {
         if (address(keys_) == address(0) || taxVault_ == address(0)) revert ZeroAddress();
+        if (roundDelay_ < MIN_ROUND_DELAY || roundDelay_ > MAX_ROUND_DELAY) revert InvalidRoundDelay(roundDelay_);
         keys = keys_;
         taxVault = taxVault_;
+        ROUND_DELAY = roundDelay_;
     }
 
     // ------------------------------------------------------------------ the holders' part
@@ -279,7 +295,8 @@ contract Distributor is IHoldersPart {
         if (msg.sender != keys.admin()) revert NotGuard();
         Round storage r = _roundOf(round);
         if (r.cancelled) revert RoundCancelled(round);
-        // The Round Delay is a day; a sequencer's few seconds move its end by as much and no more.
+        // The Round Delay is a day on a live chain and never under a minute; a sequencer's few seconds move
+        // its end by as much and no more.
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp >= uint256(r.postedAt) + ROUND_DELAY) revert DelayOver(round);
         _cancel(round, r);

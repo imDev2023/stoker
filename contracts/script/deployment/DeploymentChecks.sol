@@ -28,8 +28,11 @@ import {HoldersDestination} from "../../src/destinations/HoldersDestination.sol"
 ///         (only its owner can), or anything about a Listing.
 /// @dev Every check is counted and printed; the run fails at the end, so one run names every failure.
 abstract contract DeploymentChecks is StokerDeployer {
-    /// @notice The figures ADR 0020, 0025, 0027, 0024 and 0029 fix for every chain, read from
-    ///         `script/config/decided.json`: no chain's file may carry another, whatever it says.
+    /// @notice The figures ADR 0020, 0025, 0027, 0024 and 0029 fix, read from `script/config/decided.json`:
+    ///         no chain's file may carry another, whatever it says. One of them binds live chains alone: the
+    ///         Round Delay is the decided 24 hours on every chain whose file says `"live": true`, and a chain
+    ///         that is not live (a testnet) may be deployed with a shorter one, which the checks then print
+    ///         (the owner, 2026-11-28, ADR 0029).
     struct Decided {
         uint16 platformFeeBps;
         uint16 creatorShareBps;
@@ -211,7 +214,24 @@ abstract contract DeploymentChecks is StokerDeployer {
         _need(d.factory.secondTierShareBps() == f.secondTierShareBps, "the second tier's share is the decided one");
         _need(d.factory.topTierShareBps() == f.topTierShareBps, "the top tier's share is the decided one");
         _need(d.taxVault.pieceBps() == f.pieceBps, "pieceBps is the decided figure (ADR 0025)");
-        _need(d.distributor.ROUND_DELAY() == f.roundDelay, "the Round Delay is the decided one (ADR 0029)");
+        _checkRoundDelay(s, f, d);
+    }
+
+    /// @dev The Round Delay is the chain file's, and on a live chain it is the decided 24 hours whatever the
+    ///      file says: it is fixed in the Distributor for good, and it is all the time the Guard has to cancel
+    ///      a false Round Root. A chain whose file does not say it is live may carry a shorter one, so a
+    ///      rehearsal does not wait a day; it is then said, in every run, never passed in silence.
+    function _checkRoundDelay(Settings memory s, Decided memory f, Deployment memory d) internal {
+        uint256 delay = d.distributor.ROUND_DELAY();
+        _need(delay == s.roundDelay, "the Round Delay is the settings file's");
+        if (s.live) {
+            _need(delay == f.roundDelay, "the Round Delay is the decided 24 hours: this chain is live (ADR 0029)");
+        } else if (!_quietChecks) {
+            console2.log(
+                "  note: this chain's file does not say it is live, and its Round Delay is, in seconds:", delay
+            );
+            console2.log("        on a live chain the Round Delay is the decided one, in seconds:", f.roundDelay);
+        }
     }
 
     /// @dev The hook's address carries exactly the bits of the permissions it reports, and it is the address
@@ -256,8 +276,11 @@ abstract contract DeploymentChecks is StokerDeployer {
             address(new QuoteRegistry(d.keys, s.tickSpacing)).codehash == address(d.registry).codehash,
             "QuoteRegistry runs this build's code"
         );
+        // With the delay the deployed one reports, which `_checkRoundDelay` holds to the file: a delay the
+        // constructor would refuse could then never stop this run short of naming every failure.
         _need(
-            address(new Distributor(d.keys, address(d.taxVault))).codehash == address(d.distributor).codehash,
+            address(new Distributor(d.keys, address(d.taxVault), d.distributor.ROUND_DELAY())).codehash
+                == address(d.distributor).codehash,
             "Distributor runs this build's code"
         );
         TaxVault vault = new TaxVault(

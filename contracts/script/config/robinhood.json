@@ -20,5 +20,6 @@
   "supportWidthSpacings": 10,
   "referenceRiseTicksPerMinute": 2,
   "referenceFallTicksPerMinute": 60000,
-  "buyBandTicks": 0
+  "buyBandTicks": 0,
+  "roundDelay": 86400
 }

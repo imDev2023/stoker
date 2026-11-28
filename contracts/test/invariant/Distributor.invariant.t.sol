@@ -404,7 +404,7 @@ contract DistributorInvariantTest is Test {
         keys.acceptKey(StokerKeys.Role.RoundKey);
         mock = new MockQuote();
         address vault = makeAddr("taxVault");
-        d = new Distributor(keys, vault);
+        d = new Distributor(keys, vault, 24 hours);
         handler = new DistributorHandler(d, vault, keys, mock, roundKey, admin);
         // Every run starts with a round in each asset already past its delay, so each run pays claims, and
         // one more still inside it.
@@ -412,7 +412,7 @@ contract DistributorInvariantTest is Test {
         handler.deposit(0, 1, 1e20);
         handler.postRound(0, 0, type(uint256).max, 1);
         handler.postRound(0, 1, type(uint256).max, 2);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(block.timestamp + d.ROUND_DELAY());
         handler.postRound(0, 0, type(uint256).max, 3);
         targetContract(address(handler));
     }

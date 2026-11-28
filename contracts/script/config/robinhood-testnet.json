@@ -21,6 +21,7 @@
   "referenceRiseTicksPerMinute": 2,
   "referenceFallTicksPerMinute": 60000,
   "buyBandTicks": 0,
+  "roundDelay": 300,
   "rehearsal": {
     "universalRouter": "0x8876789976dEcBfCbBbe364623C63652db8C0904",
     "v4Quoter": "0x8Dc178eFB8111BB0973Dd9d722ebeFF267c98F94",

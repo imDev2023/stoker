@@ -241,7 +241,7 @@ contract DistributorTest is DistributorLocalBase {
         _fund(coinA, stock, 100);
         (address[] memory h, uint256[] memory a) = _single(alice, 100);
         Built memory b = _post(coinA, stock, h, a);
-        uint256 payableAt = block.timestamp + 24 hours;
+        uint256 payableAt = block.timestamp + ROUND_DELAY;
         assertEq(_payableAt(b.round), payableAt);
 
         vm.warp(payableAt - 1);
@@ -252,6 +252,101 @@ contract DistributorTest is DistributorLocalBase {
         vm.warp(payableAt);
         distributor.claim(_claims(b));
         assertEq(IERC20(address(mockQuote)).balanceOf(alice), 100);
+    }
+
+    // ------------------------------------------------------------------ the Round Delay is a deployment's setting
+
+    function _distributorWith(uint256 delay) internal returns (Distributor) {
+        return Distributor(
+            this.create(
+                abi.encodePacked(type(Distributor).creationCode, abi.encode(address(keys), address(taxVault), delay))
+            )
+        );
+    }
+
+    /// One Distributor's whole life around its own delay: a claim a second before it reverts by name and pays
+    /// at it; the Guard cancels a second before it and never at it, by one call or by a range.
+    function _aDelayIsKept(uint256 delay, address holder, address other) internal {
+        Distributor d = _distributorWith(delay);
+        assertEq(d.ROUND_DELAY(), delay, "the deployment's delay");
+        _fundAs(d, address(taxVault), coinA, stock, 300);
+        (address[] memory h, uint256[] memory a) = _single(holder, 100);
+        Built memory first = _buildFor(d, 1, coinA, stock, h, a);
+        (h, a) = _single(other, 100);
+        Built memory second = _buildFor(d, 2, coinA, stock, h, a);
+        uint256 payableAt = vm.getBlockTimestamp() + delay;
+        vm.startPrank(roundKey);
+        vm.expectEmit(address(d));
+        emit Distributor.RootPosted(1, coinA, stock, first.root, 100, payableAt);
+        d.postRoot(1, coinA, stock, first.root, 100);
+        d.postRoot(2, coinA, stock, second.root, 100);
+        vm.stopPrank();
+        assertEq(d.roundOf(1).postedAt + d.ROUND_DELAY(), payableAt);
+
+        vm.warp(payableAt - 1);
+        vm.expectRevert(abi.encodeWithSelector(Distributor.RoundDelay.selector, 1, payableAt));
+        d.claim(_one(_claimAt(first, 0)));
+        vm.prank(platform);
+        d.cancelRoot(2);
+        assertTrue(d.roundOf(2).cancelled, "the Guard cancels in the delay's last second");
+
+        vm.warp(payableAt);
+        vm.prank(platform);
+        vm.expectRevert(abi.encodeWithSelector(Distributor.DelayOver.selector, 1));
+        d.cancelRoot(1);
+        // A third round, posted now: the range cancel passes over the first, whose delay has run, and
+        // cancels the third, whose delay has just begun.
+        (h, a) = _single(other, 50);
+        Built memory third = _buildFor(d, 3, coinA, stock, h, a);
+        vm.prank(roundKey);
+        d.postRoot(3, coinA, stock, third.root, 50);
+        vm.prank(platform);
+        assertEq(d.cancelRoots(1, 3), 1, "only the round still inside its delay");
+        assertFalse(d.roundOf(1).cancelled);
+        assertTrue(d.roundOf(3).cancelled);
+
+        uint256 held = IERC20(address(mockQuote)).balanceOf(holder);
+        d.claim(_one(_claimAt(first, 0)));
+        assertEq(IERC20(address(mockQuote)).balanceOf(holder) - held, 100, "paid at the delay, to the second");
+        assertEq(d.ROUND_DELAY(), delay, "and nothing changed it");
+    }
+
+    /// The Round Delay is the deployment's own (owner, 2026-11-28, ADR 0029): 24 hours on a live chain, a few
+    /// minutes on a testnet so a rehearsal does not wait a day. Whatever it is, the contract keeps to it.
+    function test_delay_isTheDeploymentsSetting_andEachDistributorKeepsItsOwn() public {
+        uint256[4] memory delays =
+            [distributor.MIN_ROUND_DELAY(), uint256(5 minutes), 24 hours, distributor.MAX_ROUND_DELAY()];
+        for (uint256 i; i < delays.length; i++) {
+            _aDelayIsKept(
+                delays[i], makeAddr(string.concat("held", vm.toString(i))), makeAddr(string.concat("o", vm.toString(i)))
+            );
+        }
+        assertEq(distributor.ROUND_DELAY(), ROUND_DELAY, "the fixture's own is a live chain's");
+    }
+
+    function testFuzz_delay_anyDelayInsideTheBoundsIsKept(uint256 delay) public {
+        delay = bound(delay, distributor.MIN_ROUND_DELAY(), distributor.MAX_ROUND_DELAY());
+        _aDelayIsKept(delay, alice, bob);
+    }
+
+    /// The constructor refuses a delay of nothing, one under the floor and one over the ceiling, by name: a
+    /// Distributor with no delay would leave the Guard no time at all, and one of a wrong unit would hold
+    /// every round back for longer than anyone decided, with no setter to mend either.
+    function test_delay_aDeploymentOutsideTheBoundsIsRefused() public {
+        uint256 floor = distributor.MIN_ROUND_DELAY();
+        uint256 ceiling = distributor.MAX_ROUND_DELAY();
+        assertEq(floor, 1 minutes);
+        assertEq(ceiling, 30 days);
+        uint256[5] memory refused = [uint256(0), 1, floor - 1, ceiling + 1, type(uint256).max];
+        for (uint256 i; i < refused.length; i++) {
+            bytes memory code = abi.encodePacked(
+                type(Distributor).creationCode, abi.encode(address(keys), address(taxVault), refused[i])
+            );
+            vm.expectRevert(abi.encodeWithSelector(Distributor.InvalidRoundDelay.selector, refused[i]));
+            this.create(code);
+        }
+        assertEq(_distributorWith(floor).ROUND_DELAY(), floor);
+        assertEq(_distributorWith(ceiling).ROUND_DELAY(), ceiling);
     }
 
     // ------------------------------------------------------------------ the Guard
@@ -435,7 +530,7 @@ contract DistributorTest is DistributorLocalBase {
         vm.chainId(chainId);
 
         // Another Distributor with the same round posted: the leaf carries the contract.
-        Distributor other = new Distributor(keys, address(taxVault));
+        Distributor other = new Distributor(keys, address(taxVault), ROUND_DELAY);
         _fundAs(other, address(taxVault), coinA, stock, 300);
         vm.prank(roundKey);
         other.postRoot(1, coinA, stock, b.root, b.total);

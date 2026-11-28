@@ -5416,9 +5416,40 @@ export const distributorAbi = [
         "name": "taxVault_",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "roundDelay_",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "MAX_ROUND_DELAY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_ROUND_DELAY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -6247,6 +6278,17 @@ export const distributorAbi = [
     "type": "error",
     "name": "InvalidRoot",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidRoundDelay",
+    "inputs": [
+      {
+        "name": "roundDelay",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",
