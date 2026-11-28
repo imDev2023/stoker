@@ -64,6 +64,7 @@ import { creatorLockRoutes } from "./routes/creatorLock";
 import { markRoutes, operatorMarkRoutes } from "./routes/marks";
 import { pollMentions } from "./mentions";
 import { isWallet, isXId, notableAvatarKey, servePicture, walletAvatar, xAvatarKey } from "./pictures";
+import { evmPlatformFees, evmSiteRoutes } from "./evm/site";
 
 const app = new Hono<AppEnv>();
 
@@ -129,6 +130,8 @@ app.get("/v1/platform", async (c) => {
     referralShareBps: cfg.referralShareBps,
     solRoute: cfg.solRoute?.source ?? null,
     solRouteToleranceBps: ROUTE_TOLERANCE_BPS,
+    // Each EVM chain's figures, read from its contracts (#256); none where this API reads no EVM chain.
+    evm: await evmPlatformFees(c),
   };
   return c.json(info);
 });
@@ -270,7 +273,8 @@ app.post("/v1/transactions/:signature", async (c) => {
  * coin's pages read Solana's chain (its holders, its trust figures, its lock, its earnings, its rewards, its marks) and
  * come to the EVM chains slice by slice (#254 to #256), so for an EVM coin they answer 404 by name, never a Solana error.
  */
-const EVM_COIN_READS = new Set(["trades", "candles", "quote"]);
+// #256 adds the Graduation Hold, the Creator Lock and its claim, the share traded elsewhere, the trust figures and the chart's marks.
+const EVM_COIN_READS = new Set(["trades", "candles", "quote", "graduation", "lock", "lock/claim", "outside", "trust", "marks"]);
 app.use("/v1/launches/:mint/:part{.+}", async (c, next) => {
   const part = c.req.param("part");
   if (/^0x[0-9a-fA-F]{40}$/.test(c.req.param("mint")) && !EVM_COIN_READS.has(part)) {
@@ -282,6 +286,7 @@ app.use("/v1/launches/:mint/:part{.+}", async (c, next) => {
 app.route("/v1", chainRoutes);
 app.route("/v1", evmLaunchRoutes);
 app.route("/v1", evmTradeRoutes);
+app.route("/v1", evmSiteRoutes);
 app.route("/v1", launchRoutes);
 app.route("/v1", launchModeRoutes);
 app.route("/v1", copyRoutes);

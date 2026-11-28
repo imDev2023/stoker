@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LaunchQuote, LaunchSummary } from "@launchpad/contract";
+import type { Chain, LaunchQuote, LaunchSummary } from "@launchpad/contract";
 import { listLaunchQuotes, listLaunches, type BoardQuery } from "@/lib/api";
 import {
   BOARD_VIEW_COOKIE, BOARD_VIEWS, boardViewSearch, DEFAULT_BOARD, inChip, SEARCH_MAX, SORT_FACTS, SORT_LABELS, SORT_ORDER, VIEW_LABELS,
   type BoardView, type PairedChip,
 } from "@/lib/board";
+import { CHAIN_NAMES } from "@/lib/chains";
 import { timeAgo } from "@/lib/format";
 import { SEARCH_HASH } from "@/lib/search";
 import { AssetBar } from "./AssetBar";
@@ -28,7 +29,7 @@ const PAUSED_AFTER_MS = 15_000;
 const fieldsFor = (view: BoardView) => (view === "cards" ? (["sparkline"] as const) : []);
 
 const sameQuery = (a: BoardQuery, b: BoardQuery) =>
-  a.sort === b.sort && a.category === b.category && a.issuer === b.issuer && a.quote === b.quote && a.q === b.q;
+  a.sort === b.sort && a.category === b.category && a.issuer === b.issuer && a.quote === b.quote && a.q === b.q && a.chain === b.chain;
 
 /**
  * The token board: every coin as the pair it trades as, searched, sorted and filtered by what it is paired with, which
@@ -91,7 +92,7 @@ export function Board({
   const load = useCallback(async (q: BoardQuery) => {
     try {
       const asked = viewRef.current;
-      const [{ launches: next, nextOffset }, { quotes: inUse }] = await Promise.all([listLaunches({ ...q, chains, fields: [...fieldsFor(asked)] }), listLaunchQuotes(chains)]);
+      const [{ launches: next, nextOffset }, { quotes: inUse }] = await Promise.all([listLaunches({ ...q, chains, fields: [...fieldsFor(asked)] }), listLaunchQuotes(chains, q.chain)]);
       // A slow answer for a query the visitor has since changed is dropped, and one without the lines the cards now want.
       if (!sameQuery(q, latest.current) || (asked !== viewRef.current && viewRef.current === "cards")) return;
       setLaunches(next);
@@ -144,6 +145,15 @@ export function Board({
   /** One Quote Asset: the board narrows to that pair, whatever kind was chosen. */
   const chooseAsset = (quote: string) => change({ ...query, category: null, issuer: null, quote });
 
+  /**
+   * One chain of those shown, or all of them (#256): the board and the asset bar narrow to its coins, and a chosen
+   * Quote Asset of another chain no longer applies.
+   */
+  function chooseChain(chain: Chain | null) {
+    const quote = quotes.find((q) => q.mint === query.quote);
+    change({ ...query, chain, quote: chain && quote && quote.chain !== chain ? null : query.quote });
+  }
+
   function search(text: string) {
     setTyped(text);
     clearTimeout(debounce.current);
@@ -156,8 +166,10 @@ export function Board({
   }
 
   const loading = !sameQuery(query, shown);
+  // With more than one chain shown, each coin names its chain and the board filters by chain; with one, neither.
+  const manyChains = chains.length > 1;
   // A sort is not a filter: with nothing launched at all, the invitation shows whatever the sort in the URL.
-  const nothingLaunched = launches.length === 0 && !shown.category && !shown.issuer && !shown.quote && !shown.q;
+  const nothingLaunched = launches.length === 0 && !shown.category && !shown.issuer && !shown.quote && !shown.q && !shown.chain;
   const paused = tick - updatedAt > PAUSED_AFTER_MS;
   const count = launches.length;
   // "60 coins by market cap", "The first 60 coins by 24h volume" when more wait past the page, "No coins yet" before any.
@@ -176,9 +188,9 @@ export function Board({
       {shown.q ? `No coins match "${shown.q}".` : "No coins match these filters."}
     </EmptyState>
   ) : view === "cards" ? (
-    <CoinGrid launches={launches} now={now} platform={platform} busy={loading} />
+    <CoinGrid launches={launches} now={now} platform={platform} busy={loading} showChain={manyChains} />
   ) : (
-    <CoinTable launches={launches} now={now} platform={platform} busy={loading} />
+    <CoinTable launches={launches} now={now} platform={platform} busy={loading} showChain={manyChains} />
   );
 
   return (
@@ -223,6 +235,19 @@ export function Board({
                 </button>
               ))}
             </div>
+            {manyChains && (
+              <>
+                <span className={`${styles.sortLabel} ${styles.viewLabel}`}>Chain</span>
+                <div className="segmented" role="group" aria-label="Chain">
+                  <button type="button" aria-pressed={query.chain === null} onClick={() => chooseChain(null)}>All chains</button>
+                  {chains.map((c) => (
+                    <button key={c} type="button" aria-pressed={query.chain === c} onClick={() => chooseChain(c)}>
+                      {CHAIN_NAMES[c]}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <span className={`${styles.sortLabel} ${styles.viewLabel}`}>View</span>
             <div className="segmented" role="group" aria-label="View coins as">
               {BOARD_VIEWS.map((v) => (

@@ -60,6 +60,13 @@ export type EvmChainProfile = {
     /** The Universal Router the chain's traffic uses (#249), and the one Uniswap's feed lists, which reads the same structs. */
     universalRouter: Address;
     universalRouterV212: Address;
+    /**
+     * Uniswap's v2 and v3 factories on the chain, where they are deployed (#256): with v4's PoolManager, the venues the
+     * Indexer looks in for pools anyone else opened with one of our coins in it, whose trades carry neither the Platform
+     * Fee nor the coin's tax (ADR 0025, story 28). Null for a venue the chain does not have.
+     */
+    v2Factory: Address | null;
+    v3Factory: Address | null;
   };
 };
 
@@ -83,6 +90,9 @@ export const ROBINHOOD_CHAIN: EvmChainProfile = {
     permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3",
     universalRouter: "0x8876789976dEcBfCbBbe364623C63652db8C0904",
     universalRouterV212: "0x204FAca1764B154221e35c0d20aBb3c525710498",
+    // The knowledge base's uniswap/DEPLOYMENTS.md, Robinhood Chain's section (Uniswap's own deployments feed).
+    v2Factory: "0x8bcEaA40B9AcdfAedF85AdF4FF01F5Ad6517937f",
+    v3Factory: "0x1f7d7550B1b028f7571E69A784071F0205FD2EfA",
   },
 };
 

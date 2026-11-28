@@ -3,7 +3,8 @@ import {
   HolderList, LaunchTrust, IssuedApiKey, MarkList, LaunchList, LaunchQuoteList, LaunchSummary, LedgerPage, OperatorAlertList, OperatorOverview, PlatformInfo, PlatformStats, PreparedAirdrop,
   PreparedFeeChange, PreparedLaunch, PreparedTrade, QuoteAsset, QuoteAssetList, Revenue, RewardRoundDetail, RewardRulesPage, TradeList,
   RebatesPage, Region, RegionGatesView, TradeQuote, WalletHolding, WalletRebates, WalletRewards,
-  ChainList, EvmLaunchOptions, EvmLaunchQuote, EvmTradeQuote, EvmTransactionReport, EvmWalletBalances, LaunchRefusal, PreparedEvmLaunch, PreparedEvmTrade,
+  ChainList, EvmChainContracts, EvmContractsList, EvmCreatorEarnings, EvmCreatorLockStatus, EvmGraduationHold, EvmOutsideTrading, EvmQuoteAsset, EvmQuoteAssetList,
+  PreparedEvmCreatorLockClaim, EvmLaunchOptions, EvmLaunchQuote, EvmTradeQuote, EvmTransactionReport, EvmWalletBalances, LaunchRefusal, PreparedEvmLaunch, PreparedEvmTrade,
   type AnnounceFeeChange, type CandleInterval, type Chain, type EvmChain, type MarkQuery, type CreateApiKey, type CurveStatus, type LaunchField, type LaunchSort,
   type PrepareEvmTradeRequest, type PrepareTradeRequest, type QuoteCategory, type QuoteIssuer, type RegionGates, type TaxKind, type TradeQuoteQuery, type TradeSide,
 } from "@launchpad/contract";
@@ -40,8 +41,12 @@ async function read<T>(res: Response, schema: { parse: (v: unknown) => T }): Pro
   return schema.parse(body);
 }
 
-export async function getPlatform() {
-  return read(await apiFetch(`${API_URL}/v1/platform`, { cache: "no-store" }), PlatformInfo);
+/**
+ * The platform's facts. `chains` names the chains whose EVM fee figures are wanted (#256): `/fees` asks for the chains
+ * it shows; every other page asks for Solana's alone, so it never waits on an EVM chain's reads.
+ */
+export async function getPlatform(chains: readonly Chain[] = ["solana"]) {
+  return read(await apiFetch(`${API_URL}/v1/platform?chains=${chains.join(",")}`, { cache: "no-store" }), PlatformInfo);
 }
 
 /** The region gate, asked from the browser so the edge reads the visitor's own address (RegionGate.tsx). */
@@ -64,7 +69,8 @@ export async function getQuoteAsset(mint: string): Promise<QuoteAsset | null> {
 export const BOARD_SIZE = 60;
 
 /** The board's sort and filters, as both the API and the page's URL take them. */
-export type BoardQuery = { sort: LaunchSort; category: QuoteCategory | null; issuer: QuoteIssuer | null; quote: string | null; q: string };
+/** The board's query; `chain` narrows it to one of the chains shown (#256), null for every chain shown. */
+export type BoardQuery = { sort: LaunchSort; category: QuoteCategory | null; issuer: QuoteIssuer | null; quote: string | null; q: string; chain: Chain | null };
 
 /**
  * A page of the board. `chains` is required: every list names the chains this site shows (src/lib/chains.ts), so a chain
@@ -77,16 +83,18 @@ export async function listLaunches(
   const query = new URLSearchParams({ limit: String(q.limit ?? BOARD_SIZE), chains: q.chains.join(",") });
   if (q.offset) query.set("offset", String(q.offset));
   if (q.fields?.length) query.set("fields", q.fields.join(","));
-  for (const key of ["sort", "category", "issuer", "quote", "status", "creator", "q"] as const) {
+  for (const key of ["sort", "category", "issuer", "quote", "status", "creator", "q", "chain"] as const) {
     const value = q[key];
     if (value) query.set(key, value);
   }
   return read(await apiFetch(`${API_URL}/v1/launches?${query}`, { cache: "no-store", signal }), LaunchList);
 }
 
-/** The Quote Assets Launches are paired with on the chains this site shows, most used first. */
-export async function listLaunchQuotes(chains: readonly Chain[]) {
-  return read(await apiFetch(`${API_URL}/v1/launches/quotes?${new URLSearchParams({ chains: chains.join(",") })}`, { cache: "no-store" }), LaunchQuoteList);
+/** The Quote Assets Launches are paired with on the chains this site shows, most used first; `chain` narrows them to one of those (#256). */
+export async function listLaunchQuotes(chains: readonly Chain[], chain: Chain | null = null) {
+  const query = new URLSearchParams({ chains: chains.join(",") });
+  if (chain) query.set("chain", chain);
+  return read(await apiFetch(`${API_URL}/v1/launches/quotes?${query}`, { cache: "no-store" }), LaunchQuoteList);
 }
 
 /** Top holders and the Creator's holding, read from the chain by the API. */
@@ -481,4 +489,59 @@ export async function runOperatorJob(token: string, job: "quote-registry" | "fee
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok && res.status === 401) throw new ApiRequestError("unauthorized", 401);
   return body as { status: string; error: string | null };
+}
+
+// ------------------------------------------------------------------------------------------- EVM chains, the site (#256)
+
+/** A read of an EVM coin's page that a missing coin or feature answers with 404: null then. */
+async function orNull<T>(res: Response, schema: { parse: (v: unknown) => T }): Promise<T | null> {
+  if (res.status === 404) return null;
+  return read(res, schema);
+}
+
+/** An EVM coin's Graduation Hold, read from the hook at one block. */
+export async function getEvmGraduation(coin: string, signal?: AbortSignal) {
+  return orNull(await apiFetch(`${API_URL}/v1/launches/${coin}/graduation`, { cache: "no-store", signal }), EvmGraduationHold);
+}
+
+/** An EVM coin's Creator Lock, read from its contract; null for a coin with none. */
+export async function getEvmCreatorLock(coin: string, signal?: AbortSignal) {
+  return orNull(await apiFetch(`${API_URL}/v1/launches/${coin}/lock`, { cache: "no-store", signal }), EvmCreatorLockStatus);
+}
+
+export async function prepareEvmCreatorLockClaim(coin: string, wallet: string) {
+  return read(
+    await apiFetch(`${API_URL}/v1/launches/${coin}/lock/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet }), cache: "no-store" }),
+    PreparedEvmCreatorLockClaim,
+  );
+}
+
+/** The share of an EVM coin's trading outside its Stoker pool. */
+export async function getEvmOutsideTrading(coin: string) {
+  return orNull(await apiFetch(`${API_URL}/v1/launches/${coin}/outside`, { cache: "no-store" }), EvmOutsideTrading);
+}
+
+/** The contracts of the EVM chains named, with their verified source and ABIs. */
+export async function listEvmContracts(chains: readonly Chain[]) {
+  return read(await apiFetch(`${API_URL}/v1/contracts?chains=${chains.join(",")}`, { cache: "no-store" }), EvmContractsList);
+}
+
+/** One EVM chain's contracts; null for a chain this API does not read. */
+export async function getEvmContracts(chain: EvmChain): Promise<EvmChainContracts | null> {
+  return (await listEvmContracts([chain])).chains[0] ?? null;
+}
+
+/** An EVM chain's listed Quote Assets with their labels. */
+export async function listEvmQuoteAssets(chain: EvmChain, signal?: AbortSignal) {
+  return read(await apiFetch(`${API_URL}/v1/chains/${chain}/quotes`, { cache: "no-store", signal }), EvmQuoteAssetList);
+}
+
+/** One listed Quote Asset on an EVM chain; null for one the registry does not list. */
+export async function getEvmQuoteAsset(chain: EvmChain, address: string): Promise<EvmQuoteAsset | null> {
+  return orNull(await apiFetch(`${API_URL}/v1/chains/${chain}/quotes/${address}`, { cache: "no-store" }), EvmQuoteAsset);
+}
+
+/** What a wallet's coins on an EVM chain have earned. */
+export async function getEvmCreatorEarnings(chain: EvmChain, wallet: string, signal?: AbortSignal) {
+  return read(await apiFetch(`${API_URL}/v1/chains/${chain}/creators/${wallet}/earnings`, { cache: "no-store", signal }), EvmCreatorEarnings);
 }

@@ -21,6 +21,7 @@ const ARTIFACTS = [
   { name: "StokerFactory", deploy: true },
   { name: "StokerHook", deploy: true },
   { name: "StokerCoin" },
+  { name: "StokerCreatorLock" },
   { name: "QuoteRegistry", deploy: true },
   { name: "StokerKeys", deploy: true },
   { name: "TaxVault", deploy: true },

@@ -1,5 +1,6 @@
-import { QuoteCategory, QuoteIssuer, type QuoteAsset, type QuoteMarket, type QuoteRef } from "@launchpad/contract";
-import { CATEGORY_LABELS, CATEGORY_ORDER, ISSUER_LABELS, inChip } from "./board";
+import { QuoteCategory, QuoteIssuer, type EvmQuoteAsset, type QuoteAsset, type QuoteMarket, type QuoteRef } from "@launchpad/contract";
+import { CATEGORY_LABELS, CATEGORY_ORDER, ISSUER_LABELS, inChip, kindOf } from "./board";
+import { STOCK_KIND } from "./chains";
 import { formatPrice, formatUnits, SOL_DECIMALS } from "./format";
 
 /** The assets page (ADR 0010): every Quote Asset the registry quotes, grouped by what it is, searched and filtered. */
@@ -116,6 +117,24 @@ export function groupAssets<T extends Pick<QuoteAsset, "category">>(quotes: T[])
 /** The category's name, with the issuer's for a tokenized stock: "Stocks · xStocks". */
 export function assetKind(q: Pick<QuoteAsset, "category" | "issuer">) {
   return q.issuer ? `${CATEGORY_LABELS[q.category]} · ${ISSUER_LABELS[q.issuer]}` : CATEGORY_LABELS[q.category];
+}
+
+/**
+ * What a Quote Asset on an EVM chain is, in a word or two (#256): a chain's tokenized stock by the chain's own name for
+ * it alone ("Stock Token" on Robinhood Chain, ADR 0028), its native asset as such, anything else by its category.
+ */
+export function evmAssetKind(q: Pick<EvmQuoteAsset, "category" | "issuer" | "chain" | "stockName" | "native">) {
+  if (q.native) return "Native asset";
+  if (q.category === "tokenized_stock") return q.stockName ?? STOCK_KIND[q.chain] ?? "Stock";
+  return kindOf(q);
+}
+
+/** One line under an EVM asset's name on its page, in the site's words, never the Solana registry's (#256). */
+export function evmAssetNote(q: Pick<EvmQuoteAsset, "category" | "chain" | "stockName" | "native">, chainName: string) {
+  if (q.native) return `${chainName}'s own coin, which pays every network fee there.`;
+  if (q.category === "tokenized_stock") return `A ${q.stockName ?? STOCK_KIND[q.chain] ?? "stock"}: a share as ${chainName} carries it, with the issuer's powers over it listed below.`;
+  if (q.category === "stablecoin") return `A stablecoin on ${chainName}.`;
+  return `An asset ${chainName}'s Quote Registry lists.`;
 }
 
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";

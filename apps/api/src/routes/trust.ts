@@ -3,6 +3,9 @@ import { and, asc, count, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import type { CreatorRecord, LaunchTrust, Sniper } from "@launchpad/contract";
 import { graduations, launches, trades, type Db } from "@launchpad/db";
 import { operationsKey, type AppEnv } from "../env";
+import { evmBuyers } from "../chains/evm/config";
+import { evmSnipeSeconds } from "../evm/coinReads";
+import { canonicalAddress } from "../chains/address";
 
 /**
  * A coin's trust figures (#41, ADR 0013): the Creator's record and First Buy, and Bundle Radar, the wallets that bought
@@ -20,36 +23,53 @@ const share = (amount: bigint, supply: bigint) => (supply === 0n ? 0 : Number((a
 trustRoutes.get("/launches/:mint/trust", async (c) => {
   const db = c.get("db");
   const [launch] = await db
-    .select({ mint: launches.mint, creator: launches.creator, supply: launches.supply, createdSlot: launches.createdSlot, createdSignature: launches.createdSignature })
+    .select({
+      chain: launches.chain, mint: launches.mint, creator: launches.creator, supply: launches.supply, createdSlot: launches.createdSlot,
+      createdSignature: launches.createdSignature, createdAt: launches.createdAt,
+    })
     .from(launches)
-    .where(eq(launches.mint, c.req.param("mint")))
+    .where(eq(launches.mint, canonicalAddress(c.req.param("mint"))))
     .limit(1);
   if (!launch) return c.json({ error: "launch not found" }, 404);
-  const windowSlots = c.get("cfg").snipeWindowSlots;
   const supply = BigInt(launch.supply);
-  const [snipers, creator] = await Promise.all([radar(db, launch, operationsKey(c.env).publicKey.toBase58(), supply, windowSlots), creatorRecord(db, launch, supply)]);
-  const body: LaunchTrust = { mint: launch.mint, supply: launch.supply, creator, snipers };
+  // On an EVM chain (#256) the Snipe Window is the seconds the Opening Fee runs, and the platform's own buyer there is
+  // the Tax Vault, whose buys are a Reward Burn's or Support Liquidity's and never a snipe.
+  const evm = launch.chain !== "solana";
+  const window: SnipeWindow = evm
+    ? { kind: "seconds", seconds: await evmSnipeSeconds(c, launch.chain), from: launch.createdAt }
+    : { kind: "slots", slots: c.get("cfg").snipeWindowSlots };
+  const platform = evm ? evmBuyers(c.env) : [operationsKey(c.env).publicKey.toBase58()];
+  const [snipers, creator] = await Promise.all([radar(db, launch, platform, supply, window), creatorRecord(db, launch, supply)]);
+  const body: LaunchTrust = { chain: launch.chain as LaunchTrust["chain"], mint: launch.mint, supply: launch.supply, creator, snipers };
   return c.json(body);
 });
 
-type LaunchRow = { mint: string; creator: string; createdSlot: number; createdSignature: string };
+/** The Snipe Window: slots after the launch's on Solana, the Opening Fee's seconds after the launch's on an EVM chain. */
+export type SnipeWindow = { kind: "slots"; slots: number } | { kind: "seconds"; seconds: number; from: Date };
+
+/** The trades inside a coin's Snipe Window. */
+export const inSnipeWindow = (launch: { createdSlot: number }, window: SnipeWindow) =>
+  window.kind === "slots"
+    ? and(gte(trades.slot, launch.createdSlot), lte(trades.slot, launch.createdSlot + window.slots))
+    : and(gte(trades.blockTime, window.from), lte(trades.blockTime, new Date(window.from.getTime() + window.seconds * 1000)));
+
+type LaunchRow = { mint: string; creator: string; createdSlot: number; createdSignature: string; createdAt: Date };
 
 /**
  * The buys inside the window by anyone but the Creator, grouped by wallet, and what those wallets hold by their trades.
  * The operations wallet's own buys are a Creator's buyback (ADR 0011), burned or locked in the transaction that made
  * them, and never a snipe.
  */
-async function radar(db: Db, launch: LaunchRow, operations: string, supply: bigint, windowSlots: number) {
+async function radar(db: Db, launch: LaunchRow, platform: string[], supply: bigint, window: SnipeWindow) {
   const inWindow = and(
     eq(trades.mint, launch.mint),
     eq(trades.side, "buy"),
     ne(trades.trader, launch.creator),
-    ne(trades.trader, operations),
-    gte(trades.slot, launch.createdSlot),
-    lte(trades.slot, launch.createdSlot + windowSlots),
+    ...platform.map((p) => ne(trades.trader, p)),
+    inSnipeWindow(launch, window),
   );
   const buys = await db
-    .select({ trader: trades.trader, slot: trades.slot, baseAmount: trades.baseAmount, quoteAmount: trades.quoteAmount })
+    .select({ trader: trades.trader, slot: trades.slot, blockTime: trades.blockTime, baseAmount: trades.baseAmount, quoteAmount: trades.quoteAmount })
     .from(trades)
     .where(inWindow)
     .orderBy(asc(trades.slot), asc(trades.signature), asc(trades.eventIndex));
@@ -58,9 +78,9 @@ async function radar(db: Db, launch: LaunchRow, operations: string, supply: bigi
   const walletsByAmount = new Map<string, Set<string>>();
   for (const b of buys) walletsByAmount.set(b.quoteAmount, (walletsByAmount.get(b.quoteAmount) ?? new Set()).add(b.trader));
 
-  const byWallet = new Map<string, { firstSlot: number; bought: bigint; sameAmountAs: number }>();
+  const byWallet = new Map<string, { firstSlot: number; firstAt: Date; bought: bigint; sameAmountAs: number }>();
   for (const b of buys) {
-    const w = byWallet.get(b.trader) ?? { firstSlot: b.slot, bought: 0n, sameAmountAs: 0 };
+    const w = byWallet.get(b.trader) ?? { firstSlot: b.slot, firstAt: b.blockTime, bought: 0n, sameAmountAs: 0 };
     w.bought += BigInt(b.baseAmount);
     w.sameAmountAs = Math.max(w.sameAmountAs, (walletsByAmount.get(b.quoteAmount)?.size ?? 1) - 1);
     byWallet.set(b.trader, w);
@@ -84,6 +104,7 @@ async function radar(db: Db, launch: LaunchRow, operations: string, supply: bigi
       return {
         wallet,
         slotsAfterLaunch: w.firstSlot - launch.createdSlot,
+        secondsAfterLaunch: window.kind === "seconds" ? Math.max(0, Math.floor((w.firstAt.getTime() - launch.createdAt.getTime()) / 1000)) : null,
         bought: w.bought.toString(),
         boughtShare: share(w.bought, supply),
         held: holds.toString(),
@@ -95,7 +116,8 @@ async function radar(db: Db, launch: LaunchRow, operations: string, supply: bigi
   const bought = wallets.reduce((sum, w) => sum + BigInt(w.bought), 0n);
   const heldAll = wallets.reduce((sum, w) => sum + BigInt(w.held), 0n);
   return {
-    windowSlots,
+    windowSlots: window.kind === "slots" ? window.slots : 0,
+    windowSeconds: window.kind === "seconds" ? window.seconds : null,
     wallets: wallets.slice(0, SNIPERS_LISTED),
     boughtShare: share(bought, supply),
     heldShare: share(heldAll, supply),

@@ -64,7 +64,8 @@ export async function servePicture(bucket: R2Bucket, key: string) {
 
 /** A wallet's generated avatar as a square SVG: the same two hues and angle the site draws it with. */
 export function walletAvatar(wallet: string) {
-  if (!BASE58.test(wallet)) return Response.json({ error: "not a wallet address" }, { status: 404 });
+  // A Solana wallet, or an EVM one (#256): the picture is drawn from the address alone.
+  if (!BASE58.test(wallet) && !/^0x[0-9a-fA-F]{40}$/.test(wallet)) return Response.json({ error: "not a wallet address" }, { status: 404 });
   const [a, b] = avatarHues(wallet);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">`
     + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`

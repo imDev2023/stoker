@@ -60,12 +60,14 @@ const PREPARE_ROUNDS = 4;
  * asset before anything is signed, and the unaudited statement above the action.
  */
 export function EvmLaunchForm({
-  options, platform, initialName = "", initialSymbol = "", chainSection, draft = null, onDraft,
+  options, platform, initialName = "", initialSymbol = "", initialQuote = null, chainSection, draft = null, onDraft,
 }: {
   options: EvmLaunchOptions;
   platform: PlatformInfo;
   initialName?: string;
   initialSymbol?: string;
+  /** An asset's page links here with its address (#256), so the form opens on that Quote Asset where the chain lists it. */
+  initialQuote?: string | null;
   /** The form's first section where the site shows more than one chain. */
   chainSection?: ReactNode;
   draft?: LaunchDraft | null;
@@ -80,7 +82,9 @@ export function EvmLaunchForm({
   const [links, setLinks] = useState<Record<LinkKind, string>>(() => draft?.links ?? (Object.fromEntries(LINK_KINDS.map((k) => [k, ""])) as Record<LinkKind, string>));
   const [moreLinks, setMoreLinks] = useState(false);
   const [image, setImage] = useState<File | null>(draft?.image ?? null);
-  const [quoteAddress, setQuoteAddress] = useState<string | null>(options.quotes[0]?.mint ?? null);
+  const [quoteAddress, setQuoteAddress] = useState<string | null>(
+    () => options.quotes.find((q) => initialQuote !== null && q.mint.toLowerCase() === initialQuote.toLowerCase())?.mint ?? options.quotes[0]?.mint ?? null,
+  );
   const [step, setStep] = useState<Step>({ kind: "editing" });
   const [error, setError] = useState<string | null>(null);
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);

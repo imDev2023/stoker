@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { EXCLUDED_REGIONS } from "@/lib/legal";
+import { excludedRegions } from "@/lib/legal";
+import { visitorChains } from "@/lib/visitorChains";
 import Link from "next/link";
 import { SITE_LINKS } from "@/lib/site";
 import styles from "../document.module.css";
@@ -10,7 +11,8 @@ export const metadata: Metadata = { title: "Terms of use", description: "The ter
  * The terms the footer links to (#131). DRAFT: written from the site's own facts (ADR 0003's server-built transactions,
  * ADR 0009's fee model, the confirmed excluded regions); the owner approves this text before the site opens.
  */
-export default function TermsPage() {
+export default async function TermsPage() {
+  const regions = excludedRegions(await visitorChains());
   return (
     <div className={`shell ${styles.page}`}>
       <h1 className={`t-h1 ${styles.title}`}>Terms of use</h1>
@@ -20,7 +22,7 @@ export default function TermsPage() {
         <p>Stoker (stoker.markets) is a website and an API that build Solana transactions for Raydium&apos;s LaunchLab and CPMM programs and show what the Solana blockchain records. Stoker holds no funds and none of your keys. Every transaction is signed in your own wallet, which shows you what it does before you sign.</p>
 
         <h2 className="t-h3">Who may use it</h2>
-        <p>The site is not offered to people in {EXCLUDED_REGIONS}, nor to anyone where launching or trading these coins is not allowed. By using the site you confirm that you are none of these and that you are of legal age where you are.</p>
+        <p>The site is not offered to people in {regions}, nor to anyone where launching or trading these coins is not allowed. By using the site you confirm that you are none of these and that you are of legal age where you are.</p>
 
         <h2 className="t-h3">The coins</h2>
         <p>Coins are created by their creators, not by Stoker, and Stoker does not endorse, verify or vouch for any of them. Copy Protection, risk labels and the figures on a coin&apos;s page are drawn from the chain on a best-effort basis and can be wrong or late. Read the <Link href="/risk">risk disclosure</Link> before you launch or trade.</p>

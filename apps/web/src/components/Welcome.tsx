@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { acceptDisclaimer, hasAcceptedDisclaimer } from "./Disclaimer";
-import { WELCOME } from "@/lib/legal";
+import { WELCOME, welcomeLines } from "@/lib/legal";
+import { useChains } from "./ChainsProvider";
 import { LEGAL_LINKS } from "@/lib/site";
 import styles from "./Welcome.module.css";
 
@@ -19,6 +20,7 @@ const [TERMS, PRIVACY, RISK] = LEGAL_LINKS;
 export function Welcome() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
+  const chains = useChains();
 
   useEffect(() => {
     if (!hasAcceptedDisclaimer()) setOpen(true);
@@ -55,7 +57,7 @@ export function Welcome() {
         <img src="/welcome.jpg" width={1248} height={624} alt="" />
       </div>
       <h2 id="welcome-title" className={`t-h2 ${styles.title}`}>{WELCOME.title}</h2>
-      {WELCOME.lines.map((line) => (
+      {welcomeLines(chains).map((line) => (
         <p key={line} className={`t-body ${styles.line}`}>{line}</p>
       ))}
       <button type="button" className={`button button-primary button-lg ${styles.continue}`} onClick={accept}>

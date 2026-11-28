@@ -6,6 +6,7 @@ import type { Bindings, Config } from "../env";
 import { JobFailure } from "../jobs";
 import { evmChains, withoutRpcUrl, type EvmChainConfig } from "./evm/config";
 import { evmClient, indexEvmChain, type EvmIndexRun } from "./evm/indexer";
+import { lookOutside } from "../evm/outside";
 
 /**
  * The Indexer behind one interface, one per chain (#252). An EVM chain's polls the chain on the Indexer's cron and on
@@ -81,7 +82,12 @@ export function indexers(env: Bindings, cfg: Config): { indexers: Indexer[]; pro
 function evmIndexer(c: EvmChainConfig): Indexer {
   return {
       info: { chain: c.chain, family: "evm", name: c.profile.name, chainId: c.profile.chainId, explorer: c.profile.explorer },
-      run: (db) => indexEvmChain(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c))),
+      // After each run, the look for other pools holding our coins (#256), never past where the run has read.
+      run: async (db) => {
+        const run = await indexEvmChain(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
+        const outside = await lookOutside(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
+        return Object.assign(run, { outside });
+      },
       async status(db) {
         // The head is read now, so an Indexer that has stopped running shows as falling behind.
         const head = await evmClient(c).getBlock({ blockTag: "latest" }).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));

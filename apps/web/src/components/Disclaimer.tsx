@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DISCLAIMER_KEY, EXCLUDED_REGIONS } from "@/lib/legal";
+import { DISCLAIMER_KEY, excludedRegions } from "@/lib/legal";
+import { useChains } from "./ChainsProvider";
 import styles from "./Disclaimer.module.css";
 
 export function hasAcceptedDisclaimer() {
@@ -31,6 +32,7 @@ export function Disclaimer({
 }: { open: boolean; onAccept: () => void; onCancel: () => void; action?: "launch" | "trade" }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [agreed, setAgreed] = useState(false);
+  const chains = useChains();
 
   useEffect(() => {
     const d = dialog.current;
@@ -43,7 +45,7 @@ export function Disclaimer({
     <dialog ref={dialog} className={`dialog ${styles.dialog}`} onCancel={(e) => { e.preventDefault(); onCancel(); }} aria-labelledby="disclaimer-title">
       <h2 id="disclaimer-title" className={`t-h3 ${styles.title}`}>Before you {action}</h2>
       <p>
-        This launchpad is not for people in {EXCLUDED_REGIONS}, and it is not offered to anyone where launching or
+        This launchpad is not for people in {excludedRegions(chains)}, and it is not offered to anyone where launching or
         trading these coins is not allowed.
       </p>
       <p>

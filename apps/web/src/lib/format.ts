@@ -44,14 +44,49 @@ export function shortAddress(address: string) {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
 
-/** Formats a raw amount with the given decimals, trimming trailing zeros. A negative amount keeps its sign in front. */
-export function formatUnits(raw: string, decimals: number, maxFraction = 4) {
+/** Formats a raw amount with the given decimals, trimming trailing zeros. A negative amount keeps its sign in front. */export function formatUnits(raw: string, decimals: number, maxFraction = 4) {
   const signed = BigInt(raw);
   const n = signed < 0n ? -signed : signed;
   const base = 10n ** BigInt(decimals);
   const whole = n / base;
   const fraction = (n % base).toString().padStart(decimals, "0").slice(0, maxFraction).replace(/0+$/, "");
   return `${signed < 0n ? "-" : ""}${whole.toLocaleString("en-US")}${fraction ? `.${fraction}` : ""}`;
+}
+
+/** A Stock Token's multiplier is an 18-decimal fixed point: this is 1.0 (ADR 0028, story 31). */
+const MULTIPLIER_ONE = 10n ** 18n;
+
+/**
+ * A raw amount of a Quote Asset as a wallet shows it: raw units times the asset's multiplier in force, for a Stock Token
+ * (ERC-8056) on an EVM chain; the amount as it is for every other asset, whose `multiplier` is null (every Solana asset).
+ * Cut, never rounded, as `formatUnits` cuts.
+ */
+export function shownRaw(raw: string | bigint, quote: Pick<QuoteRef, "multiplier">): bigint {
+  const amount = BigInt(raw);
+  return quote.multiplier === null ? amount : (amount * BigInt(quote.multiplier)) / MULTIPLIER_ONE;
+}
+
+/** The other way: an amount typed as a wallet shows it, back to the raw units a transaction carries. */
+export function rawFromShown(shown: bigint, quote: Pick<QuoteRef, "multiplier">): bigint {
+  if (quote.multiplier === null) return shown;
+  const multiplier = BigInt(quote.multiplier);
+  return multiplier === 0n ? 0n : (shown * MULTIPLIER_ONE) / multiplier;
+}
+
+/** A raw amount of a Quote Asset, formatted as a wallet shows it: through a Stock Token's multiplier in force (`shownRaw`). */
+export function quoteAmountShown(raw: string | bigint, quote: Pick<QuoteRef, "multiplier" | "decimals">, maxFraction = 4) {
+  return formatUnits(shownRaw(raw, quote).toString(), quote.decimals, maxFraction);
+}
+
+/** A price or a value in whole units of a Quote Asset, as a wallet shows it: through a Stock Token's multiplier in force. */
+export function quotePriceShown(value: number, quote: Pick<QuoteRef, "multiplier">) {
+  return quote.multiplier === null ? value : value * (Number(quote.multiplier) / 1e18);
+}
+
+/** A Stock Token's multiplier in force as a number people read ("1", "1.05"); null for an asset without one. */
+export function multiplierWords(quote: Pick<QuoteRef, "multiplier">) {
+  if (quote.multiplier === null) return null;
+  return (Number(quote.multiplier) / 1e18).toLocaleString("en-US", { maximumFractionDigits: 6 });
 }
 
 /** Reads a decimal amount typed by a person into raw units; null if it isn't a positive amount with at most `decimals` places. */

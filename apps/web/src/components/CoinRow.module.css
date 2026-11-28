@@ -105,6 +105,13 @@
   white-space: nowrap;
 }
 
+/* The coin's chain after its name, in plain text, where the site shows more than one chain (#256). */
+.chain {
+  margin-left: 6px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
 /* The figures, the time and the progress are the row's mono; the name beside the pair is a word. */
 .num,
 .pct {

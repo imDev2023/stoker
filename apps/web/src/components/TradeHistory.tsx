@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { Graduation, QuoteRef, Trade } from "@launchpad/contract";
-import { COIN_DECIMALS, explorerUrl, formatUnits, quoteTicker, type ExplorerTarget } from "@/lib/format";
+import { COIN_DECIMALS, explorerUrl, formatUnits, quoteAmountShown, quotePriceShown, quoteTicker, type ExplorerTarget } from "@/lib/format";
 import { Address } from "./Address";
 import { EmptyState } from "./EmptyState";
 import { Price } from "./Price";
@@ -9,7 +9,8 @@ import styles from "./TradeHistory.module.css";
 
 /**
  * The latest trades of a Launch's coin, on its curve and after Graduation in its pool, newest first. A coin on an EVM
- * chain (#253) names its own decimals and its chain's explorer; it has one pool for life, so no trade marks a move.
+ * chain (#253) names its own decimals and its chain's explorer; it has one pool for life, so no trade marks a move. A
+ * Stock Token's amounts and prices are shown through its multiplier in force (#256); every other asset's as they are.
  */
 export function TradeHistory({
   trades, symbol, quote, platform, now, graduation, headingHidden = false, coinDecimals = COIN_DECIMALS,
@@ -61,8 +62,8 @@ export function TradeHistory({
                     <span className={`${styles.side} ${styles[t.side]}`}>{t.side === "buy" ? "Buy" : "Sell"}</span>
                   </td>
                   <td className={`mono ${styles.num}`}>{formatUnits(t.baseAmount, coinDecimals, 0)}</td>
-                  <td className={`mono ${styles.num}`}>{formatUnits(t.quoteAmount, quote.decimals)}</td>
-                  <td className={`${styles.num} ${styles.wide}`}><Price className="mono" value={t.price} /></td>
+                  <td className={`mono ${styles.num}`}>{quoteAmountShown(t.quoteAmount, quote)}</td>
+                  <td className={`${styles.num} ${styles.wide}`}><Price className="mono" value={quotePriceShown(t.price, quote)} /></td>
                   <td className={styles.wide}>
                     <Address value={t.trader} platform={platform} />
                   </td>

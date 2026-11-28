@@ -17,15 +17,16 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 /** The board: every coin, in the terminal look; the home page is the landing. */
 export default async function CoinsPage({ searchParams }: Props) {
   const params = await searchParams;
-  const query = boardQueryFrom(params);
   // The address's view, else the visitor's own (#161), so the server draws the shape the visitor sees from the first paint.
   const jar = await cookies();
   const view = boardViewFrom(params.view, jar.get(BOARD_VIEW_COOKIE)?.value);
   // Only the chains this visitor is shown (src/lib/chains.ts); the board's own refresh names the same ones.
   const chains = chainsShown(jar.get(CHAINS_COOKIE)?.value);
+  // `?chain=` narrows the board to one of them, where there is more than one to choose from (#256).
+  const query = boardQueryFrom(params, chains);
   const [board, quotes, platform] = await Promise.all([
     listLaunches({ ...query, chains, fields: view === "cards" ? ["sparkline"] : [] }),
-    listLaunchQuotes(chains),
+    listLaunchQuotes(chains, query.chain),
     getPlatform(),
   ]);
   return (

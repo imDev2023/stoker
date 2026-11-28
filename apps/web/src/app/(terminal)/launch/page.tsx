@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { pageMeta } from "@/lib/meta";
 import { getEvmLaunchOptions, getPlatform, listQuotes } from "@/lib/api";
+import type { EvmChain } from "@launchpad/contract";
 import { evmChainsOf } from "@/lib/chains";
 import { visitorChains } from "@/lib/visitorChains";
 import { LaunchChains } from "@/components/LaunchChains";
@@ -14,6 +15,13 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 function quoteFrom(params: Record<string, string | string[] | undefined>) {
   const quote = params.quote;
   return typeof quote === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(quote) ? quote : null;
+}
+
+/** An EVM asset's page links here with `?chain=<chain>&quote=<address>` (#256): the form opens on that chain and asset. */
+function evmQuoteFrom(params: Record<string, string | string[] | undefined>, evm: readonly EvmChain[]) {
+  const chain = evm.find((c) => c === params.chain) ?? null;
+  const quote = params.quote;
+  return chain && typeof quote === "string" && /^0x[0-9a-fA-F]{40}$/.test(quote) ? { chain, quote } : null;
 }
 
 /** The landing's pair picker (#133, candidate F) carries a name and a ticker too, within the form's own limits; anything else is dropped. */
@@ -32,10 +40,11 @@ export default async function LaunchPage({ searchParams }: Props) {
   // The form starts with the chain (#253): each EVM chain's options are read from its contracts by the API, and a chain
   // that cannot be read just now is listed without being offered, never a failed page.
   const options = await Promise.all(evm.map((chain) => getEvmLaunchOptions(chain).catch(() => null)));
+  const evmQuote = evmQuoteFrom(params, evm);
   return (
     <LaunchChains
       platform={platform} quotes={quotes} chains={chains} evmOptions={Object.fromEntries(evm.map((chain, i) => [chain, options[i] ?? null]))}
-      initialQuote={quoteFrom(params)} initialName={textFrom(params, "name")} initialSymbol={textFrom(params, "symbol")}
+      initialQuote={evmQuote?.quote ?? quoteFrom(params)} initialChain={evmQuote?.chain ?? null} initialName={textFrom(params, "name")} initialSymbol={textFrom(params, "symbol")}
     />
   );
 }

@@ -1166,3 +1166,58 @@ export const chainCursors = pgTable(
   },
   (t) => [primaryKey({ columns: [t.chain, t.factory] })],
 ).enableRLS();
+
+/**
+ * Trading in a coin outside its Stoker pool on an EVM chain (#256, ADR 0025, story 28): every Uniswap v2, v3 and v4 pool
+ * anyone opened with one of our coins in it, found by the chain's Indexer from the venues' own creation events, and the
+ * coins each of their swaps moved. A coin's page shows the share of its trading these pools carry, where neither the
+ * Platform Fee nor the coin's tax is taken. The look has its own cursor per deployment, never ahead of the Indexer's,
+ * so every coin a pool could hold is already known when the pool's creation is read.
+ */
+export const evmOutsideCursors = pgTable(
+  "evm_outside_cursors",
+  {
+    chain: text("chain").notNull(),
+    factory: text("factory").notNull(),
+    /** The newest block whose pool creations and other pools' swaps are written. */
+    indexedBlock: bigint("indexed_block", { mode: "number" }).notNull(),
+    indexedBlockTime: timestamp("indexed_block_time", { withTimezone: true }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.factory] })],
+).enableRLS();
+
+export const evmOutsidePools = pgTable(
+  "evm_outside_pools",
+  {
+    chain: text("chain").notNull(),
+    /** A v2 or v3 pool's address, checksummed, or a v4 pool's id. */
+    pool: text("pool").notNull(),
+    venue: text("venue", { enum: ["v2", "v3", "v4"] }).notNull(),
+    /** Our coin in it, checksummed. */
+    coin: text("coin").notNull(),
+    /** The other asset; the zero address for the native asset in a v4 pool. */
+    pairedWith: text("paired_with").notNull(),
+    /** Whether the coin is the pool's first currency, which says which side of a swap's amounts is the coin's. */
+    coinIsCurrency0: boolean("coin_is_currency0").notNull(),
+    createdBlock: bigint("created_block", { mode: "number" }).notNull(),
+    createdTransaction: text("created_transaction").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.pool] }), index("evm_outside_pools_coin").on(t.chain, t.coin)],
+).enableRLS();
+
+export const evmOutsideTrades = pgTable(
+  "evm_outside_trades",
+  {
+    chain: text("chain").notNull(),
+    pool: text("pool").notNull(),
+    coin: text("coin").notNull(),
+    transaction: text("transaction").notNull(),
+    logIndex: integer("log_index").notNull(),
+    block: bigint("block", { mode: "number" }).notNull(),
+    blockTime: timestamp("block_time", { withTimezone: true }).notNull(),
+    /** Coins the swap moved in or out of the pool, raw units. */
+    coinAmount: numeric("coin_amount", { precision: 78, scale: 0 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.transaction, t.logIndex] }), index("evm_outside_trades_coin").on(t.chain, t.coin, t.blockTime)],
+).enableRLS();

@@ -8,6 +8,9 @@ import { launches, notableWallets, type Db } from "@launchpad/db";
 import type { AppEnv } from "../env";
 import { copyPicture, notableAvatarKey, notableAvatarUrl, walletAvatarUrl, xAvatarUrl } from "../pictures";
 import { BUCKET } from "./trades";
+import type { SnipeWindow } from "./trust";
+import { evmSnipeSeconds } from "../evm/coinReads";
+import { canonicalAddress } from "../chains/address";
 
 /**
  * The marks on a coin's chart (#160): one per wallet, side and candle for the key wallets' trades (or every trade), and
@@ -29,9 +32,12 @@ markRoutes.get("/launches/:mint/marks", async (c) => {
   const db = c.get("db");
   const cfg = c.get("cfg");
   const [launch] = await db
-    .select({ mint: launches.mint, creator: launches.creator, supply: launches.supply, decimals: launches.decimals, createdSlot: launches.createdSlot })
+    .select({
+      chain: launches.chain, mint: launches.mint, creator: launches.creator, supply: launches.supply, decimals: launches.decimals, createdSlot: launches.createdSlot,
+      createdAt: launches.createdAt,
+    })
     .from(launches)
-    .where(eq(launches.mint, c.req.param("mint")))
+    .where(eq(launches.mint, canonicalAddress(c.req.param("mint"))))
     .limit(1);
   if (!launch) return c.json({ error: "launch not found" }, 404);
 
@@ -50,7 +56,11 @@ markRoutes.get("/launches/:mint/marks", async (c) => {
   return c.json(res);
 
   async function marksOfTrades(): Promise<TradeMark[]> {
-    const roles = await keyWallets(db, launch!, cfg.snipeWindowSlots, q.wallet);
+    // On an EVM chain (#256) the Snipe Window is the seconds the Launch's Opening Fee runs.
+    const window: SnipeWindow = launch!.chain === "solana"
+      ? { kind: "slots", slots: cfg.snipeWindowSlots }
+      : { kind: "seconds", seconds: await evmSnipeSeconds(c, launch!.chain), from: launch!.createdAt };
+    const roles = await keyWallets(db, launch!, window, q.wallet && canonicalAddress(q.wallet));
     const notable = await notables(db, launch!.mint, cfg.publicApiUrl);
     for (const w of notable.keys()) roles.set(w, [...(roles.get(w) ?? []), "notable"]);
     const keyOnly = q.trades === "key";
@@ -144,13 +154,16 @@ markRoutes.get("/launches/:mint/marks", async (c) => {
  * The wallets marked by default, each with why: the Creator, the Snipe Window's buyers (ADR 0013, as Bundle Radar counts
  * them), the largest holders by their trades, and the visitor's own wallet.
  */
-async function keyWallets(db: Db, launch: { mint: string; creator: string; createdSlot: number }, windowSlots: number, you: string | undefined) {
+async function keyWallets(db: Db, launch: { mint: string; creator: string; createdSlot: number }, window: SnipeWindow, you: string | undefined) {
+  const inWindow = window.kind === "slots"
+    ? sql`slot >= ${launch.createdSlot} and slot <= ${launch.createdSlot + window.slots}`
+    : sql`block_time >= ${window.from.toISOString()}::timestamptz and block_time <= ${new Date(window.from.getTime() + window.seconds * 1000).toISOString()}::timestamptz`;
   const rows = await db.execute<{ wallet: string; role: MarkRole }>(sql`
     select ${launch.creator} as wallet, 'creator' as role
     union all
     select distinct trader, 'sniper' from trades
       where mint = ${launch.mint} and side = 'buy' and trader <> ${launch.creator}
-        and slot >= ${launch.createdSlot} and slot <= ${launch.createdSlot + windowSlots}
+        and ${inWindow}
     union all
     (select trader, 'holder' from trades where mint = ${launch.mint}
       group by trader

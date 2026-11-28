@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { EXCLUDED_REGIONS, RISK_SENTENCE } from "@/lib/legal";
+import { excludedRegions, RISK_SENTENCE } from "@/lib/legal";
+import { visitorChains } from "@/lib/visitorChains";
 import { LIQUIDITY_LAUNCH } from "@/lib/liquidityLaunch";
 import { SITE_LINKS } from "@/lib/site";
 import styles from "../document.module.css";
@@ -12,7 +13,8 @@ export const metadata: Metadata = { title: "Risk disclosure", description: "What
  * ADR 0009, the curve rules, the Quote Asset labels and the confirmed excluded regions). DRAFT: the owner approves
  * this text before the site opens.
  */
-export default function RiskPage() {
+export default async function RiskPage() {
+  const regions = excludedRegions(await visitorChains());
   return (
     <div className={`shell ${styles.page}`}>
       <h1 className={`t-h1 ${styles.title}`}>Risk disclosure</h1>
@@ -36,7 +38,7 @@ export default function RiskPage() {
         <p>Stoker builds transactions for Raydium&apos;s programs on Solana and shows what the chain records; it never holds your funds or your keys. A signed transaction cannot be reversed. The programs, the Solana network, your wallet and the data providers the site reads from are outside Stoker&apos;s control and can fail, pause or change.</p>
 
         <h2 className="t-h3">Who may use the site</h2>
-        <p>The site is not offered to people in {EXCLUDED_REGIONS}, nor to anyone where launching or trading these coins is not allowed. Nothing on this site is financial, legal or tax advice. Questions go to <a href={`mailto:${SITE_LINKS.email}`}>{SITE_LINKS.email}</a>.</p>
+        <p>The site is not offered to people in {regions}, nor to anyone where launching or trading these coins is not allowed. Nothing on this site is financial, legal or tax advice. Questions go to <a href={`mailto:${SITE_LINKS.email}`}>{SITE_LINKS.email}</a>.</p>
       </div>
     </div>
   );

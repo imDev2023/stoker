@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { getLaunch } from "@/lib/api";
-import { PUBLIC_CHAINS, evmChainsOf } from "@/lib/chains";
+import { CHAIN_NAMES, PUBLIC_CHAINS, evmChainsOf, isEvm } from "@/lib/chains";
 import { lockShare, lockTime } from "@/lib/creatorLock";
 import { quoteTicker } from "@/lib/format";
 import { liquidityShareLine } from "@/lib/liquidityLaunch";
@@ -40,6 +40,8 @@ export default async function Image({ params }: { params: Promise<{ mint: string
   const launch = /^0x/.test(mint) && evmChainsOf(PUBLIC_CHAINS).length === 0 ? null : await getLaunch(mint);
   if (!launch || !PUBLIC_CHAINS.includes(launch.chain)) return new Response("No coin at this address", { status: 404 });
   const quote = quoteTicker(launch.quote);
+  // A coin on an EVM chain names its chain in plain text, in the line's own style, with no logo or badge (#256, until #250).
+  const chainName = isEvm(launch.chain) ? CHAIN_NAMES[launch.chain] : null;
   const pair = `${launch.symbol} / ${quote}`;
   const image = await picture(launch.image);
   const tax = launch.rewardTax
@@ -63,7 +65,7 @@ export default async function Image({ params }: { params: Promise<{ mint: string
           )}
           {/* The column has the width the picture and the gaps leave, so every line wraps inside the card. */}
           <div style={{ display: "flex", flexDirection: "column", width: 696 }}>
-            <div style={{ display: "flex", fontSize: 22, letterSpacing: 1.8, textTransform: "uppercase", color: CARD.accent }}>Paired with {quote}</div>
+            <div style={{ display: "flex", fontSize: 22, letterSpacing: 1.8, textTransform: "uppercase", color: CARD.accent }}>{chainName ? `Paired with ${quote} on ${chainName}` : <>Paired with {quote}</>}</div>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 18, marginTop: 12, fontFamily: DISPLAY, fontWeight: 800, fontSize: pairSize(pair), lineHeight: 1, letterSpacing: -2 }}>
               <span>{launch.symbol}</span>
               <span style={{ color: CARD.ink3, fontWeight: 700 }}>/</span>

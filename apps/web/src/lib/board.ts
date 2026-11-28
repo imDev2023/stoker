@@ -1,4 +1,4 @@
-import { LaunchSort, QuoteCategory, QuoteIssuer, type Chain, type MarketValue, type QuoteRef } from "@launchpad/contract";
+import { Chain, LaunchSort, QuoteCategory, QuoteIssuer, type MarketValue, type QuoteRef } from "@launchpad/contract";
 import type { BoardQuery } from "./api";
 import { STOCK_KIND } from "./chains";
 import { quoteTicker } from "./format";
@@ -75,14 +75,17 @@ export function inChip(q: Pick<QuoteRef, "category" | "issuer">, query: Pick<Boa
   return true;
 }
 
-export const DEFAULT_BOARD: BoardQuery = { sort: "market_cap", category: null, issuer: null, quote: null, q: "" };
+export const DEFAULT_BOARD: BoardQuery = { sort: "market_cap", category: null, issuer: null, quote: null, q: "", chain: null };
 
 /** A Quote Asset's address as the board's filter takes one: a Solana mint, or a contract on an EVM chain (#253). */
 const MINT = /^(?:[1-9A-HJ-NP-Za-km-z]{32,44}|0x[0-9a-fA-F]{40})$/;
 export const SEARCH_MAX = 64;
 
-/** The board's query from the page's URL. Anything unknown falls back to the default, so an old or mangled link still shows coins. */
-export function boardQueryFrom(params: Record<string, string | string[] | undefined>): BoardQuery {
+/**
+ * The board's query from the page's URL. Anything unknown falls back to the default, so an old or mangled link still
+ * shows coins. `?chain=` is kept only where the visitor is shown more than one chain and that chain among them (#256).
+ */
+export function boardQueryFrom(params: Record<string, string | string[] | undefined>, shown: readonly Chain[] = ["solana"]): BoardQuery {
   const one = (key: string) => {
     const v = params[key];
     return Array.isArray(v) ? v[0] : v;
@@ -91,6 +94,7 @@ export function boardQueryFrom(params: Record<string, string | string[] | undefi
   const category = QuoteCategory.safeParse(one("category"));
   const issuer = QuoteIssuer.safeParse(one("issuer"));
   const quote = one("quote");
+  const chain = Chain.safeParse(one("chain"));
   return {
     sort: sort.success ? sort.data : DEFAULT_BOARD.sort,
     // An issuer is finer than a category, so a link naming both keeps the issuer.
@@ -98,6 +102,7 @@ export function boardQueryFrom(params: Record<string, string | string[] | undefi
     issuer: issuer.success ? issuer.data : null,
     quote: quote && MINT.test(quote) ? quote : null,
     q: (one("q") ?? "").trim().slice(0, SEARCH_MAX),
+    chain: chain.success && shown.length > 1 && shown.includes(chain.data) ? chain.data : null,
   };
 }
 
@@ -109,6 +114,7 @@ export function boardSearch(q: BoardQuery) {
   else if (q.category) params.set("category", q.category);
   if (q.quote) params.set("quote", q.quote);
   if (q.q) params.set("q", q.q);
+  if (q.chain) params.set("chain", q.chain);
   const s = params.toString();
   return s ? `?${s}` : "";
 }
@@ -159,7 +165,7 @@ const KIND_WORDS: Record<QuoteCategory, string> = {
 export const kindOf = (q: Pick<QuoteRef, "category" | "issuer"> & { chain?: Chain }) =>
   q.issuer ? `${ISSUER_LABELS[q.issuer]} stock` : ((q.category === "tokenized_stock" && q.chain && STOCK_KIND[q.chain]) || KIND_WORDS[q.category]);
 
-export const isDefaultBoard = (q: BoardQuery) => !q.category && !q.issuer && !q.quote && !q.q && q.sort === DEFAULT_BOARD.sort;
+export const isDefaultBoard = (q: BoardQuery) => !q.category && !q.issuer && !q.quote && !q.q && !q.chain && q.sort === DEFAULT_BOARD.sort;
 
 const compact = (n: number) => n.toLocaleString("en-US", { notation: "compact", maximumSignificantDigits: 3 });
 
