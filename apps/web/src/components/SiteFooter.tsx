@@ -87,7 +87,8 @@ export function SiteFooter({ platform }: { platform: PlatformInfo }) {
           <Status cluster={platform.cluster} />
           {/* One row at 1440 with the links beside it (the risk page is among them), under them when the row is full. */}
           <p className={styles.line}>
-            <strong>Coins launched here can lose all their value.</strong> Not for {excludedRegionsShort(chains)}.
+            {/* One text node, as the line was before #256, so a Solana-only footer draws exactly as it did. */}
+            <strong>Coins launched here can lose all their value.</strong>{` Not for ${excludedRegionsShort(chains)}.`}
           </p>
         </div>
       </footer>

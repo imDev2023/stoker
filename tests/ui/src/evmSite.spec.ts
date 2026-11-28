@@ -67,14 +67,19 @@ async function shootAtEveryLook(page: Page, context: BrowserContext, baseURL: st
   }
 }
 
+/** A random word of capitals, and a ticker of them: far apart from any other this suite launches, so never a near copy. */
+const word = (n = 6) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "ABCDEFGJKLMNPQSTUVWXYZ"[b % 22]).join("");
+const ticker = () => word(5);
+
 let seeded: { stock: EvmCoin; native: EvmCoin; creator: EvmKey } | null = null;
 /** Two coins on the chain the shots and flows read: one paired with the Stock Token, one with the native asset, each traded once. */
 async function seed() {
   if (seeded) return seeded;
   await listStock();
   const creator = await fundedEvmKey({ stock: 10n ** 17n });
-  const stock = await launchEvmViaApi(creator, { name: "Site Stock Coin", symbol: "SITES", quote: STOCK.address, firstBuy: 4n * 10n ** 16n });
-  const native = await launchEvmViaApi(creator, { name: "Site Native Coin", symbol: "SITEN", firstBuy: 10n ** 15n });
+  // Names of this run's own: a worker that restarts after a failed flow seeds again, and Copy Protection refuses a name twice.
+  const stock = await launchEvmViaApi(creator, { name: `Juniper Stock ${word()}`, symbol: ticker(), quote: STOCK.address, firstBuy: 4n * 10n ** 16n });
+  const native = await launchEvmViaApi(creator, { name: `Quarry Native ${word()}`, symbol: ticker(), firstBuy: 10n ** 15n });
   const trader = await fundedEvmKey({ eth: 10n });
   await buyViaApi(trader, native.coin, 10n ** 16n);
   await runEvmIndexer();
@@ -195,7 +200,8 @@ test.describe("with the chain shown", () => {
         copy.querySelectorAll("[data-outside-share]").forEach((e) => e.remove());
         return copy.innerText ?? copy.textContent ?? "";
       });
-      for (const fee of feeTexts) expect(text.includes(fee), `${path} shows ${fee}`).toBe(false);
+      // A whole figure, never part of a longer one ("1%" inside "0.1%" or "31%").
+      for (const fee of feeTexts) expect(new RegExp(`(^|[^\\d.])${fee.replace(".", "\\.")}`).test(text), `${path} shows ${fee}`).toBe(false);
     }
   });
 
@@ -292,7 +298,7 @@ test.describe("with the chain shown", () => {
     test("claims a released Creator Lock from the coin's page with the EVM test wallet, and /creator lists the coin with what it earned", async ({ page, context, baseURL }) => {
       await seed();
       const creator = await fundedEvmKey({ eth: 10n });
-      const coin = await launchEvmViaApi(creator, { name: "Site Lock Coin", symbol: "SLOCK", lock: { bps: 1_000, cliffSeconds: WEEK, unlockSeconds: WEEK } });
+      const coin = await launchEvmViaApi(creator, { name: `Larch Lock ${word()}`, symbol: ticker(), lock: { bps: 1_000, cliffSeconds: WEEK, unlockSeconds: WEEK } });
       // Past the Opening Fee, a buy over the Graduation Target, its hour held, and the next buy records Graduation.
       const whale = await fundedEvmKey({ eth: 200n });
       await warpFork(21);

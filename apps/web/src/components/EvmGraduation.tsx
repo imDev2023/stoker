@@ -55,8 +55,8 @@ export function EvmGraduation({ hold, quote, graduatedAt = null }: {
             </>
           ) : (
             <>
-              It graduates once its price has held <Price value={shown(hold.target.price)} /> {ticker} a coin, a market cap of{" "}
-              <Price value={shown(hold.target.marketCap)} /> {ticker}, for {minutes(hold.holdSeconds)} without a break. The price now is{" "}
+              It graduates once its price has held its Graduation Target, <Price value={shown(hold.target.price)} /> {ticker} a coin (a market cap of{" "}
+              <Price value={shown(hold.target.marketCap)} /> {ticker}), for {minutes(hold.holdSeconds)} without a break. The price now is{" "}
               <Price value={shown(hold.price)} /> {ticker}.
             </>
           )}

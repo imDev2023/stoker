@@ -18,14 +18,26 @@ import { accountArea, TEST_WALLET_NAME } from "./wallet";
 
 test.skip(() => !hasEvm(), "the stack has no EVM fork: ROBINHOOD_RPC_URL is not set");
 
+/**
+ * The Stock Token's multiplier in force on the fork, 18 decimals (ERC-8056): the site types and shows its amounts through
+ * it, as a wallet does (#256, story 31), and the chain moves raw units.
+ */
+let multiplier = 10n ** 18n;
+
 test.beforeAll(async () => {
-  if (hasEvm()) await listStock();
+  if (!hasEvm()) return;
+  await listStock();
+  const listed = (await launchOptions()).quotes.find((q) => q.mint.toLowerCase() === STOCK.address.toLowerCase());
+  if (listed?.multiplier) multiplier = BigInt(listed.multiplier);
 });
 
-/** The Stock Token a wallet starts with, and the First Buy and the trades it makes with it: raw units of 18 decimals. */
+/** The Stock Token a wallet starts with, raw units of 18 decimals; the First Buy and the buy as they are typed, and their raw units. */
 const STOCK_FUNDS = 10n ** 17n;
-const FIRST_BUY = { text: "0.04", raw: 4n * 10n ** 16n };
-const BUY = { text: "0.02", raw: 2n * 10n ** 16n };
+const typed = (text: string, whole: bigint) => ({ text, get raw() { return (whole * 10n ** 18n) / multiplier; } });
+const FIRST_BUY = typed("0.04", 4n * 10n ** 16n);
+const BUY = typed("0.02", 2n * 10n ** 16n);
+/** A raw amount of the Stock Token as the site writes it: through its multiplier. */
+const stockShown = (raw: bigint) => units((raw * multiplier) / 10n ** 18n, STOCK.decimals, 4);
 
 const chainChoice = (page: Page) => page.getByRole("radiogroup", { name: "Chain" });
 const pairChoice = (page: Page) => page.getByRole("radiogroup", { name: "Paired with" });
@@ -189,7 +201,7 @@ test.describe("with the chain shown", () => {
       const panel = tradePanel(page);
       await connectEvmTestWallet(page, panel.getByRole("button", { name: "Connect wallet" }));
       await expect(panel.getByRole("button", { name: "Review buy" })).toBeVisible();
-      await expect(panel.getByText(/^Balance/)).toHaveText(`Balance ${units(STOCK_FUNDS - FIRST_BUY.raw, STOCK.decimals, 4)} ${STOCK.symbol}`);
+      await expect(panel.getByText(/^Balance/)).toHaveText(`Balance ${stockShown(STOCK_FUNDS - FIRST_BUY.raw)} ${STOCK.symbol}`);
 
       /** Every prepare of a trade the page sends, in order: a review's, then one after the approval and one with the permit. */
       const prepares: { minAmountOut?: string }[] = [];
@@ -586,7 +598,7 @@ test.describe("with the chain shown", () => {
       const panel = tradePanel(page);
       if (i === 0) await connectEvmTestWallet(page, panel.getByRole("button", { name: "Connect wallet" }));
       await expect(panel.getByRole("button", { name: "Review buy" })).toBeVisible();
-      await expect(panel.getByText(/^Balance/)).toHaveText(`Balance ${units(STOCK_FUNDS, STOCK.decimals, 4)} ${STOCK.symbol}`);
+      await expect(panel.getByText(/^Balance/)).toHaveText(`Balance ${stockShown(STOCK_FUNDS)} ${STOCK.symbol}`);
       await panel.getByLabel("You pay").fill("0.01");
       await expect(panel.getByText("You get about")).toBeVisible();
       await expect(panel.locator('[data-fee="Opening Fee"]')).toHaveCount(0);
