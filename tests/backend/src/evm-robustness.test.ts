@@ -42,8 +42,29 @@ describe.skipIf(!hasEvm)("EVM chain: the Indexer stays up", () => {
       const job = (await res.json()) as { status: string; summary: { chains: { failed: { hash: string; attempts: number } | null; skipped: { hash: string }[] }[] } };
       return { status: job.status, run: job.summary.chains[0]! };
     };
-    // Twice the run stops on it, to be read again a minute later: a node may be wrong once.
-    for (const attempts of [1, 2]) expect(await indexer()).toMatchObject({ status: "failed", run: { failed: { hash: unwritable.receipt.transactionHash, attempts }, skipped: [] } });
+    const failures = async () => IndexerFailureList.parse(await (await fetch(`${env().apiUrl}/v1/operator/indexer/failures?chain=robinhood`, { headers: operator() })).json()).failures;
+    const tries = async () => (await failures()).find((f) => f.transaction === unwritable.receipt.transactionHash)?.attempts ?? 0;
+    const indexerJob = async () =>
+      ((await (await fetch(`${env().apiUrl}/v1/operator/overview`, { headers: operator() })).json()) as { jobs: { job: string; status: string; error: string | null }[] }).jobs.find((j) => j.job === "indexer")!;
+    /** The site's report of the later launch's transaction, which is final, ours and in a block the Indexer has not passed. */
+    const reportAfter = async () => {
+      const res = await fetch(`${env().apiUrl}/v1/transactions/${after.receipt.transactionHash}?chain=robinhood`, { method: "POST" });
+      return { status: res.status, body: (await res.json()) as { status?: string } };
+    };
+
+    // The first run is a report's own (#253's review): it stops on the unwritable transaction as the schedule's would,
+    // the reported one waits its turn, and the run is a failed one on the operator's list, with the Indexer's alert open.
+    await clients().test.mine({ blocks: ROBINHOOD_CHAIN.finalityDepth });
+    expect(await reportAfter()).toMatchObject({ status: 200, body: { status: "pending" } });
+    expect(await tries()).toBe(1);
+    expect(await indexerJob()).toMatchObject({ status: "failed", error: expect.stringContaining(`stopped on transaction ${unwritable.receipt.transactionHash}`) });
+    expect((await operatorAlerts()).find((a) => a.kind === "job_failed" && a.subject === "indexer")).toMatchObject({ resolvedAt: null });
+    // While the Indexer is trying a transaction again, a report starts no run: each run counts against the transaction's
+    // tries, which are the schedule's, and a site that asks every second would have it set aside within the minute.
+    for (let i = 0; i < 4; i++) expect(await reportAfter()).toMatchObject({ status: 200, body: { status: "pending" } });
+    expect(await tries()).toBe(1);
+    // The schedule's second run stops on it too, to be read again a minute later: a node may be wrong once.
+    expect(await indexer()).toMatchObject({ status: "failed", run: { failed: { hash: unwritable.receipt.transactionHash, attempts: 2 }, skipped: [] } });
     expect((await fetch(`${env().apiUrl}/v1/launches/${after.coin}`)).status).toBe(404);
     const third = await indexer();
     expect(third.status).toBe("succeeded");
@@ -53,7 +74,6 @@ describe.skipIf(!hasEvm)("EVM chain: the Indexer stays up", () => {
     // And the next run goes on from there rather than meeting it again.
     expect(await indexer()).toMatchObject({ status: "succeeded", run: { failed: null, skipped: [] } });
 
-    const failures = async () => IndexerFailureList.parse(await (await fetch(`${env().apiUrl}/v1/operator/indexer/failures?chain=robinhood`, { headers: operator() })).json()).failures;
     const open = await failures();
     expect(open.find((f) => f.transaction === unwritable.receipt.transactionHash)).toMatchObject({ attempts: 3, block: Number(unwritable.receipt.blockNumber), setAsideAt: expect.any(String) });
     const alerts = (await operatorAlerts()).filter((a) => a.kind === "indexer_skipped");

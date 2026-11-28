@@ -1,15 +1,19 @@
 import type { Hex } from "viem";
 import { checksum, EVM_CHAINS, isEvmChain, type EvmChainProfile, type EvmDeployment } from "@launchpad/evm";
-import type { Bindings } from "../../env";
+import type { Bindings, Config } from "../../env";
 
 /**
  * One EVM chain this API reads: its profile, the deployment of our contracts on it, the RPC the Worker reads it
  * through, and the server keys this API holds on it (ADR 0030, #254): the Keeper, which pays the gas of every call
  * anyone may make and the chain's Volume Rebates, and the ladder key, which raises a coin's Creator Tier. Each is the
  * Worker secret `<CHAIN>_KEEPER_KEY` or `<CHAIN>_LADDER_KEY`, a 32-byte hex private key, and either may be absent: the
- * jobs that need it then do nothing on that chain and say so. The round key is #255's.
+ * jobs that need it then do nothing on that chain and say so. The round key is #255's. Its Indexer is also given the
+ * platform's own settings a launch's record is written with (#253): where coins' permanent metadata is read, and how
+ * long Copy Protection lasts.
  */
-export type EvmChainConfig = EvmDeployment & { profile: EvmChainProfile; rpcUrl: string; keeperKey: Hex | null; ladderKey: Hex | null };
+export type EvmChainConfig = EvmDeployment & {
+  profile: EvmChainProfile; rpcUrl: string; keeperKey: Hex | null; ladderKey: Hex | null; platform?: Pick<Config, "arweave" | "copyProtectionSeconds">;
+};
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
@@ -47,7 +51,10 @@ function deployment(raw: unknown, i: number): EvmDeployment {
     return BigInt(v);
   };
   const [keeperMinBalance, gasCeiling, keeperMinLamports] = [whole("keeperMinBalance"), whole("gasCeiling"), whole("keeperMinLamports")];
+  const quotes = d.quotes;
+  if (quotes !== undefined && !(Array.isArray(quotes) && quotes.every((q) => typeof q === "string" && ADDRESS.test(q)))) throw fail("quotes must be a list of addresses");
   return {
+    quotes: (quotes as string[] | undefined)?.map(checksum),
     destinations, behindAlertSeconds: positive("behindAlertSeconds"),
     ...(keeperMinBalance !== undefined ? { keeperMinBalance } : {}), ...(gasCeiling !== undefined ? { gasCeiling } : {}),
     ...(keeperMinLamports !== undefined ? { keeperMinLamports } : {}),
