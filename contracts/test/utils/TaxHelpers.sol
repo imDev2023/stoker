@@ -11,9 +11,6 @@ import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {SqrtPriceMath} from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
-import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
-import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 
 import {StokerFactory} from "../../src/StokerFactory.sol";
@@ -224,23 +221,6 @@ abstract contract TaxHelpers is StokerTestBase {
     /// The hook's ERC-6909 claims on the pool's Quote Asset: what backs every Credit in it.
     function _hookClaimsOf(PoolKey memory key) internal view returns (uint256) {
         return pm.balanceOf(address(hook), _quoteOfKey(key).toId());
-    }
-
-    /// The error a hook's refusal arrives as, wrapped by the PoolManager.
-    function _hookError(bytes4 callback, bytes memory reason) internal view returns (bytes memory) {
-        return abi.encodeWithSelector(
-            CustomRevert.WrappedError.selector,
-            address(hook),
-            callback,
-            reason,
-            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
-        );
-    }
-
-    function _removalRefused() internal view returns (bytes memory) {
-        return _hookError(
-            IHooks.beforeRemoveLiquidity.selector, abi.encodeWithSelector(StokerHook.SeedPositionLocked.selector)
-        );
     }
 
     // ---------------------------------------------------------------- the tax's arithmetic

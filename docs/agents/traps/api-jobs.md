@@ -35,6 +35,9 @@ The text is the original's, one sentence a line.
   It must also leave a transaction the Indexer is trying again to the schedule, and make a run that stops on one a `JobFailure` (#253's reviews, 2026-11-28): a transaction's `attempts` count runs, the site reports every second or two, and the first version spent the sixty tries of an hour in about a minute while recording each stopped run as passed, which closed the Indexer's alert for the next scheduled run to raise again.
 - A failure the EVM Indexer is still trying can sit behind its cursor (it failed while its block was read again): each run reads those by hash before it scans, so every open failure is either tried again or set aside, never left (the review of #279 found one left for good).
 - The EVM Indexer's writes carry `factory`, and it finds a pool by its id among its own deployment's coins: a query for "the chain's pools" would hand a redeployed factory the old one's, whose hook's events it cannot read.
+- The Round Delay on an EVM chain is a setting of each deployment since 2026-11-28 (#251, ADR 0029's note), never 24 hours by assumption: the Distributor's `ROUND_DELAY()` answers 86400 on a live chain, 300 on testnet 46630, and whatever the test stack deploys (`ROUND_DELAY` in `tools/stack/src/evm.ts`, 86400 today).
+  A job or a page that waits a Round Root out (#255, #256) reads the figure from the deployment's Distributor, which never changes it, and a test that waits moves the fork's clock by that reading.
+  The Distributor's constructor takes it as a third argument and refuses one under a minute or over 30 days; a `RootPosted` event still carries the second the round pays from.
 
 ## The Ledger, the fees and the Burn
 

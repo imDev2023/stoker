@@ -42,7 +42,7 @@ contract ClockTest is LocalBase {
 
     /// The Distributor's Round Delay reads the timestamp, never the block number (#247).
     function test_clock_theDistributorReadsTimeOnly() public {
-        Distributor d = new Distributor(keys, makeAddr("taxVault"));
+        Distributor d = new Distributor(keys, makeAddr("taxVault"), 24 hours);
         assertFalse(OpcodeScan.contains(address(d).code, OpcodeScan.NUMBER), "distributor");
         assertTrue(OpcodeScan.contains(address(d).code, OpcodeScan.TIMESTAMP), "the Round Delay reads the time");
     }
