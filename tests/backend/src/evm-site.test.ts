@@ -14,7 +14,7 @@ import {
 } from "@launchpad/contract";
 import { NATIVE, ROBINHOOD_CHAIN, stokerCreatorLockAbi, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
 import { env, onStack } from "./client";
-import { balanceOf, clients, evm, evmWallet, launchCoin, runIndexer, swapExactIn, type EvmLaunch } from "./evm";
+import { balanceOf, clients, evm, evmWallet, launchCoin, runIndexer, swapExactIn, whyReverted, type EvmLaunch } from "./evm";
 import { CRWD, listCrwd, send } from "./evm-launch-helpers";
 
 const hasEvm = inject("harness").evm !== null;
@@ -186,7 +186,8 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     const swap = await pub.waitForTransactionReceipt({
       hash: await clients().wallet(buyer.key).writeContract({ address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, l.coin], buyer.address, deadline], value: 10n ** 16n }),
     });
-    expect(swap.status).toBe("success");
+    // It reverted once in three local runs of 2026-11-29 (the review of PR #307), never in CI: the reason is kept for the next.
+    expect(swap.status, swap.status === "success" ? "" : await whyReverted(swap.transactionHash)).toBe("success");
     const outside = (await balanceOf(l.coin, buyer.address)) - before;
     await runIndexer();
 
@@ -213,9 +214,15 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     const l = await launchCoin(creator, { firstBuy: 10n ** 16n });
     const { receipt } = await swapExactIn(sniper, l, "buy", 10n ** 16n);
     const [launchBlock, buyBlock] = await Promise.all([clients().public.getBlock({ blockNumber: l.receipt.blockNumber }), clients().public.getBlock({ blockNumber: receipt.blockNumber })]);
-    await wait(21);
+    // The buy in the very second the Opening Fee ends pays none (the hook charges it while `block.timestamp < launchedAt
+    // + duration`), so it is no snipe: the review of PR #307 found it counted. Its block is set to that second, as the
+    // test's `wait` moved the fork's clock past the window before.
     const late = await evmWallet();
-    await swapExactIn(late, l, "buy", 10n ** 16n);
+    const end = launchBlock.timestamp + 20n;
+    expect((await clients().public.getBlock({ blockTag: "latest" })).timestamp).toBeLessThan(end);
+    await clients().test.setNextBlockTimestamp({ timestamp: end });
+    const { receipt: lateReceipt } = await swapExactIn(late, l, "buy", 10n ** 16n);
+    expect((await clients().public.getBlock({ blockNumber: lateReceipt.blockNumber })).timestamp).toBe(end);
     await runIndexer();
 
     const trust = LaunchTrust.parse(await ok(`/v1/launches/${l.coin}/trust`));

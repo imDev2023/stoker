@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, count, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
 import type { CreatorRecord, LaunchTrust, Sniper } from "@launchpad/contract";
 import { graduations, launches, trades, type Db } from "@launchpad/db";
 import { operationsKey, type AppEnv } from "../env";
@@ -47,11 +47,15 @@ trustRoutes.get("/launches/:mint/trust", async (c) => {
 /** The Snipe Window: slots after the launch's on Solana, the Opening Fee's seconds after the launch's on an EVM chain. */
 export type SnipeWindow = { kind: "slots"; slots: number } | { kind: "seconds"; seconds: number; from: Date };
 
-/** The trades inside a coin's Snipe Window. */
+/**
+ * The trades inside a coin's Snipe Window. On an EVM chain it ends where the hook's Opening Fee does, before the second
+ * `launchedAt + duration` (the hook charges it while `block.timestamp < end`): a buy in that second paid none and is no
+ * snipe (the review of PR #307).
+ */
 export const inSnipeWindow = (launch: { createdSlot: number }, window: SnipeWindow) =>
   window.kind === "slots"
     ? and(gte(trades.slot, launch.createdSlot), lte(trades.slot, launch.createdSlot + window.slots))
-    : and(gte(trades.blockTime, window.from), lte(trades.blockTime, new Date(window.from.getTime() + window.seconds * 1000)));
+    : and(gte(trades.blockTime, window.from), lt(trades.blockTime, new Date(window.from.getTime() + window.seconds * 1000)));
 
 type LaunchRow = { mint: string; creator: string; createdSlot: number; createdSignature: string; createdAt: Date };
 

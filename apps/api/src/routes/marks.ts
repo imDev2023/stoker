@@ -157,7 +157,7 @@ markRoutes.get("/launches/:mint/marks", async (c) => {
 async function keyWallets(db: Db, launch: { mint: string; creator: string; createdSlot: number }, window: SnipeWindow, you: string | undefined) {
   const inWindow = window.kind === "slots"
     ? sql`slot >= ${launch.createdSlot} and slot <= ${launch.createdSlot + window.slots}`
-    : sql`block_time >= ${window.from.toISOString()}::timestamptz and block_time <= ${new Date(window.from.getTime() + window.seconds * 1000).toISOString()}::timestamptz`;
+    : sql`block_time >= ${window.from.toISOString()}::timestamptz and block_time < ${new Date(window.from.getTime() + window.seconds * 1000).toISOString()}::timestamptz`;
   const rows = await db.execute<{ wallet: string; role: MarkRole }>(sql`
     select ${launch.creator} as wallet, 'creator' as role
     union all

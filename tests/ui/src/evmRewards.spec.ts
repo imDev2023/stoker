@@ -30,11 +30,13 @@ test("an EVM holder's rewards page shows a round in its Round Delay with the tim
   const wallet = createWalletClient({ chain, transport: http(e.rpcUrl, { timeout: 60_000 }), account: privateKeyToAccount(holder.key) });
   const pub = (await import("viem")).createPublicClient({ chain, transport: http(e.rpcUrl, { timeout: 60_000 }) });
   // A Reward Launch with a 5% Reward Tax, all of it the holders', paid in the Quote Asset.
-  const tag = Date.now().toString(36).slice(-5).toUpperCase();
+  // A fixed name and ticker: the coin is on the board the EVM site's shots take of the chain (`evmSite.spec.ts`), so a
+  // name drawn per run made those baselines a lottery (the review of PR #307). Every UI run starts on a fresh stack.
+  const tag = "HRTH";
   const launch = await pub.waitForTransactionReceipt({
     hash: await wallet.writeContract({
       address: e.factory, abi: factoryAbi, functionName: "launch", gas: 1_500_000n,
-      args: [{ name: `Holders ${tag}`, symbol: `H${tag}`, quote: NATIVE, salt: keccak256(toHex(tag)), creatorDestination: NATIVE, firstBuy: 0n, launchType: 1, taxBps: 500, burnShareBps: 0, liquidityShareBps: 0, payoutAsset: 0, creatorLockBps: 0, creatorLockCliff: 0, creatorLockUnlock: 0 }],
+      args: [{ name: "Hearth Holders", symbol: tag, quote: NATIVE, salt: keccak256(toHex(tag)), creatorDestination: NATIVE, firstBuy: 0n, launchType: 1, taxBps: 500, burnShareBps: 0, liquidityShareBps: 0, payoutAsset: 0, creatorLockBps: 0, creatorLockCliff: 0, creatorLockUnlock: 0 }],
     }),
   });
   expect(launch.status).toBe("success");
@@ -64,7 +66,7 @@ test("an EVM holder's rewards page shows a round in its Round Delay with the tim
   await page.goto(`/rewards/${holder.address}`);
   await expectHydrated(page);
   const row = page.locator(`[data-round="${claim.round}"]`);
-  await expect(row).toContainText(`H${tag} · round ${claim.round} · in its Round Delay`);
+  await expect(row).toContainText(`${tag} · round ${claim.round} · in its Round Delay`);
   // The time it opens, as every page writes a time, and the claim itself: what the holder is owed.
   const opens = `${new Date(claim.payableAt!).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC`;
   await expect(row.locator('[data-claim="waits"]')).toHaveText(`opens ${opens}`);
