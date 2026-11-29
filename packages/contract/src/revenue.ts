@@ -72,12 +72,15 @@ const raw = z.string().regex(/^\d+$/, "must be a whole number of raw units");
  * - `rebate` (on an EVM chain): a trader's Volume Rebates paid in the chain's native asset by the Keeper.
  * - `burn_carry`: the Burn's budget of an EVM chain carried to Solana by the owner by hand (ADR 0030): an entry on the
  *   EVM chain for what left the Admin's address, and one on Solana for what reached the operations wallet.
+ * - `reward_claim` and `dividend_claim` (on an EVM chain, #255): a holder paid by the Distributor, whoever sent the claim,
+ *   from a Reward Round of the coin's Reward Tax or of its Creator's earnings (Holder Dividends).
  */
 export const LedgerKind = z.enum([
   "platform_fee", "pool_fee", "fee_key", "sweep", "creator_forward", "burn", "flywheel", "arweave_top_up", "metadata_upload", "reward_sale", "graduation_fee",
   "holder_dividend", "creator_burn", "creator_liquidity", "rebate", "reward_burn",
   "burn_liquidity", "flywheel_liquidity", "reward_liquidity",
   "creator_credit", "referrer_fee", "support_liquidity", "earnings_applied", "burn_funded", "support_funded", "funded_burn", "funded_liquidity", "burn_carry",
+  "reward_claim", "dividend_claim",
 ]);
 export type LedgerKind = z.infer<typeof LedgerKind>;
 
@@ -193,6 +196,8 @@ export const JobName = z.enum([
   "quote-registry", "graduation-watch", "fee-collector", "creator-forward", "reward-tax-lock", "reward-rounds", "burn", "metadata-upload", "mentions", "rebates", "indexer",
   // The EVM chains' jobs (#254), each run for every chain `EVM_DEPLOYMENTS` names, after Solana's.
   "keeper", "evm-ladder", "evm-rebates", "evm-quotes",
+  // The Reward Engine on each EVM chain (#255, ADR 0029): the Holding Checks, and each round's Round Root posted by the round key.
+  "evm-rewards",
 ]);
 export type JobName = z.infer<typeof JobName>;
 

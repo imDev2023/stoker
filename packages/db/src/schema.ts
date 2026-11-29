@@ -337,7 +337,7 @@ export const graduations = pgTable("graduations", {
 export const operatorAlerts = pgTable(
   "operator_alerts",
   {
-    kind: text("kind", { enum: ["graduation_stuck", "reward_tax_unlocked", "job_failed", "reward_round_stalled", "indexer_skipped", "indexer_behind", "keeper_low"] }).notNull(),
+    kind: text("kind", { enum: ["graduation_stuck", "reward_tax_unlocked", "job_failed", "reward_round_stalled", "indexer_skipped", "indexer_behind", "keeper_low", "round_root_mismatch"] }).notNull(),
     /** What the alert is about, such as a Launch's mint, a job's name or a round's id. */
     subject: text("subject").notNull(),
     message: text("message").notNull(),
@@ -1287,4 +1287,117 @@ export const evmRebates = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.chain, t.weekStart, t.wallet] }), index("evm_rebates_status_idx").on(t.chain, t.status)],
+).enableRLS();
+
+/**
+ * Every transfer of a coin that can have a Reward Round on an EVM chain (#255): a Reward Launch's, or a coin whose
+ * Creator Earnings go to its holders. Written by the chain's Indexer from the coin's `Transfer` events, once each (by
+ * the transaction and the log), so a wallet's balance at any block the Indexer has read through is the sum of what came
+ * in less what went out up to it. The Holding Checks and every round's snapshot read balances here, never the chain's
+ * state, so a posted Round Root can be recomputed from this index at its own block whenever it is checked.
+ */
+export const evmTransfers = pgTable(
+  "evm_transfers",
+  {
+    chain: text("chain").notNull(),
+    transaction: text("transaction").notNull(),
+    logIndex: integer("log_index").notNull(),
+    coin: text("coin").notNull(),
+    block: bigint("block", { mode: "number" }).notNull(),
+    from: text("from").notNull(),
+    to: text("to").notNull(),
+    amount: numeric("amount", { precision: 78, scale: 0 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.transaction, t.logIndex] }), index("evm_transfers_coin_block_idx").on(t.chain, t.coin, t.block)],
+).enableRLS();
+
+/**
+ * Reward Rounds on an EVM chain (#255, ADR 0029), apart from Solana's `reward_rounds` so Solana's engine never meets one:
+ * computed from the indexed balances at the snapshot block with the Holding Weight, its Round Root posted to the
+ * Distributor by the round key, paid by the Keeper after the Round Delay. `round` is the Distributor's number, given
+ * when the root is sent; a round the Distributor refused is `failed` and computed again under the next one.
+ */
+export const evmRounds = pgTable(
+  "evm_rounds",
+  {
+    chain: text("chain").notNull(),
+    id: text("id").primaryKey(),
+    distributor: text("distributor").notNull(),
+    mint: text("mint").notNull(),
+    source: text("source", { enum: ["tax", "earnings"] }).notNull(),
+    rulesVersion: integer("rules_version").notNull(),
+    status: text("status", { enum: ["computed", "posting", "delay", "paying", "paid", "cancelled", "failed"] }).notNull(),
+    round: integer("round"),
+    root: text("root"),
+    snapshotBlock: bigint("snapshot_block", { mode: "number" }).notNull(),
+    snapshotAt: timestamp("snapshot_at", { withTimezone: true }).notNull(),
+    asset: text("asset").notNull(),
+    assetDecimals: integer("asset_decimals").notNull(),
+    /** What the Distributor held unreserved for the coin in the asset when the round was computed. */
+    pot: numeric("pot", { precision: 78, scale: 0 }).notNull(),
+    /** What the payouts add up to, and so the root's total; rounding leaves the pot's last units for the next round. */
+    total: numeric("total", { precision: 78, scale: 0 }).notNull(),
+    weightedTotal: numeric("weighted_total", { precision: 78, scale: 0 }).notNull(),
+    holders: integer("holders").notNull(),
+    paid: numeric("paid", { precision: 78, scale: 0 }).notNull().default("0"),
+    postedHash: text("posted_hash"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    payableAt: timestamp("payable_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("evm_rounds_mint_idx").on(t.chain, t.mint), index("evm_rounds_status_idx").on(t.chain, t.status), index("evm_rounds_round_idx").on(t.chain, t.distributor, t.round)],
+).enableRLS();
+
+/**
+ * One holder's claim on an EVM round (#255): written with the round, so its figures are whole before its root is sent.
+ * `paid` once the Distributor's `Claimed` names it, whoever submitted the claim; a claim the asset refused stays `owed`
+ * and the Keeper tries it again after `retry_at`, a wait in the chain's own time that doubles with each refusal.
+ */
+export const evmRoundClaims = pgTable(
+  "evm_round_claims",
+  {
+    chain: text("chain").notNull(),
+    roundId: text("round_id").notNull(),
+    wallet: text("wallet").notNull(),
+    holding: numeric("holding", { precision: 78, scale: 0 }).notNull(),
+    weightedHolding: numeric("weighted_holding", { precision: 78, scale: 0 }).notNull(),
+    amount: numeric("amount", { precision: 78, scale: 0 }).notNull(),
+    status: text("status", { enum: ["owed", "paid"] }).notNull().default("owed"),
+    refusals: integer("refusals").notNull().default(0),
+    retryAt: timestamp("retry_at", { withTimezone: true }),
+    paidHash: text("paid_hash"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.roundId, t.wallet] }), index("evm_round_claims_wallet_idx").on(t.chain, t.wallet)],
+).enableRLS();
+
+/**
+ * Every Round Root a deployment's Distributor holds (#255, ADR 0029), whoever posted it, written by the chain's Indexer
+ * from `RootPosted`, `EarningsRootPosted` and `RootCancelled`, and the API's verdict on recomputing it from its own
+ * index: a mismatch raises the `round_root_mismatch` alarm for the Guard to cancel it inside the Round Delay.
+ */
+export const evmPostedRoots = pgTable(
+  "evm_posted_roots",
+  {
+    chain: text("chain").notNull(),
+    distributor: text("distributor").notNull(),
+    round: integer("round").notNull(),
+    coin: text("coin").notNull(),
+    source: text("source", { enum: ["tax", "earnings"] }).notNull().default("tax"),
+    asset: text("asset").notNull(),
+    root: text("root").notNull(),
+    total: numeric("total", { precision: 78, scale: 0 }).notNull(),
+    transaction: text("transaction").notNull(),
+    block: bigint("block", { mode: "number" }).notNull(),
+    postedAt: timestamp("posted_at", { withTimezone: true }).notNull(),
+    payableAt: timestamp("payable_at", { withTimezone: true }).notNull(),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    verdict: text("verdict", { enum: ["matches", "mismatch"] }),
+    /** Why the recomputation did not reproduce it, for the alarm and the operator. */
+    reason: text("reason"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.chain, t.distributor, t.round] }), index("evm_posted_roots_coin_idx").on(t.chain, t.coin)],
 ).enableRLS();

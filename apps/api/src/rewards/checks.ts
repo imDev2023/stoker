@@ -6,7 +6,7 @@ import { TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { holdingChecks, holdingLots, launches, type Db } from "@launchpad/db";
 import { readCoinAccounts, walletBalances } from "./holders";
-import { reconcileLots, type Lot } from "./weights";
+import { reconcileLots, type Lot, type LotChanges } from "./weights";
 
 /**
  * Coins checked in one run of the Reward Engine. A check is one read of the coin's accounts and one database
@@ -77,25 +77,35 @@ async function checkCoin(db: Db, connection: Connection, operationsWallet: Publi
   return db.transaction(async (tx) => {
     const [row] = await tx.insert(holdingChecks).values({ mint: coin.mint, day, slot, checkedAt: now, wallets: balances.size }).onConflictDoNothing().returning({ day: holdingChecks.day });
     if (!row) return null;
-    const { opened, reduced, removed } = reconcileLots(await lotsOf(tx, coin.mint), balances);
-    for (let i = 0; i < opened.length; i += WRITE_CHUNK)
-      await tx.insert(holdingLots).values(opened.slice(i, i + WRITE_CHUNK).map((l) => ({ mint: coin.mint, wallet: l.wallet, since: now, amount: l.amount.toString() })));
-    // A lot is named by its wallet and its `since`; the times go as text and are cast, as a Date parameter cannot be.
-    for (let i = 0; i < reduced.length; i += WRITE_CHUNK) {
-      const rows = reduced.slice(i, i + WRITE_CHUNK).map((l) => sql`(${l.wallet}::text, ${l.since.toISOString()}::timestamptz, ${l.amount.toString()}::numeric)`);
-      await tx.execute(sql`
-        update holding_lots as l set amount = v.amount
-        from (values ${sql.join(rows, sql`, `)}) as v(wallet, since, amount)
-        where l.mint = ${coin.mint} and l.wallet = v.wallet and l.since = v.since`);
-    }
-    for (let i = 0; i < removed.length; i += WRITE_CHUNK) {
-      const rows = removed.slice(i, i + WRITE_CHUNK).map((l) => sql`(${l.wallet}::text, ${l.since.toISOString()}::timestamptz)`);
-      await tx.execute(sql`
-        delete from holding_lots as l using (values ${sql.join(rows, sql`, `)}) as v(wallet, since)
-        where l.mint = ${coin.mint} and l.wallet = v.wallet and l.since = v.since`);
-    }
+    const { opened, reduced, removed } = await writeLotChanges(tx, coin.mint, reconcileLots(await lotsOf(tx, coin.mint), balances), now);
     return { mint: coin.mint, wallets: balances.size, opened: opened.length, reduced: reduced.length, removed: removed.length };
   });
+}
+
+/**
+ * Writes what a Holding Check changes in a coin's lots, inside the check's own transaction: the new lots since `now`,
+ * the lots reduced and the lots removed. Shared by Solana's checks and an EVM chain's (#255), so a lot is written the
+ * same way on every chain. Answers the changes it wrote.
+ */
+export async function writeLotChanges(tx: Pick<Db, "insert" | "execute">, mint: string, changes: LotChanges, now: Date, chain?: string): Promise<LotChanges> {
+  const { opened, reduced, removed } = changes;
+  for (let i = 0; i < opened.length; i += WRITE_CHUNK)
+    await tx.insert(holdingLots).values(opened.slice(i, i + WRITE_CHUNK).map((l) => ({ ...(chain ? { chain } : {}), mint, wallet: l.wallet, since: now, amount: l.amount.toString() })));
+  // A lot is named by its wallet and its `since`; the times go as text and are cast, as a Date parameter cannot be.
+  for (let i = 0; i < reduced.length; i += WRITE_CHUNK) {
+    const rows = reduced.slice(i, i + WRITE_CHUNK).map((l) => sql`(${l.wallet}::text, ${l.since.toISOString()}::timestamptz, ${l.amount.toString()}::numeric)`);
+    await tx.execute(sql`
+      update holding_lots as l set amount = v.amount
+      from (values ${sql.join(rows, sql`, `)}) as v(wallet, since, amount)
+      where l.mint = ${mint} and l.wallet = v.wallet and l.since = v.since`);
+  }
+  for (let i = 0; i < removed.length; i += WRITE_CHUNK) {
+    const rows = removed.slice(i, i + WRITE_CHUNK).map((l) => sql`(${l.wallet}::text, ${l.since.toISOString()}::timestamptz)`);
+    await tx.execute(sql`
+      delete from holding_lots as l using (values ${sql.join(rows, sql`, `)}) as v(wallet, since)
+      where l.mint = ${mint} and l.wallet = v.wallet and l.since = v.since`);
+  }
+  return changes;
 }
 
 /** A coin's Holding Lots by wallet, each wallet's oldest first: every wallet's, or one wallet's. */
