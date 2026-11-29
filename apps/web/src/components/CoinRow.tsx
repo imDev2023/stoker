@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { LaunchSummary } from "@launchpad/contract";
 import { formatDelta, formatMarketValue } from "@/lib/board";
-import { isEvm } from "@/lib/chains";
+import { CHAIN_NAMES, isEvm } from "@/lib/chains";
 import { quoteTicker } from "@/lib/format";
 import { LIQUIDITY_LAUNCH, liquidityTaxBadge } from "@/lib/liquidityLaunch";
 import { CoinActions, type ExplorerCluster } from "./CoinActions";
@@ -63,7 +63,13 @@ function Delta({ value, label, className = "" }: { value: number | null; label: 
  * the one thing drawn, in the heat ramp, and a graduated coin says so in the gain colour. A Reward Launch's tax sits
  * by its name, where the MODE column was, and a Liquidity Launch's (#215) under its own name.
  */
-export function CoinRow({ launch, now, platform }: { launch: LaunchSummary; now: number; platform: ExplorerCluster }) {
+export function CoinRow({ launch, now, platform, showChain = false }: {
+  launch: LaunchSummary;
+  now: number;
+  platform: ExplorerCluster;
+  /** The coin's chain in plain text after its name, where the site shows more than one chain (#256). */
+  showChain?: boolean;
+}) {
   const quote = quoteTicker(launch.quote);
   const { status } = launch.curve;
   const pct = progressOf(launch);
@@ -82,6 +88,7 @@ export function CoinRow({ launch, now, platform }: { launch: LaunchSummary; now:
           {launch.name}
           {launch.rewardTax && <span className={styles.tax}>{launch.rewardTax.bps / 100}% tax</span>}
           {launch.liquidityTax && <span className={styles.tax} title={LIQUIDITY_LAUNCH.line} data-liquidity-tax="">{liquidityTaxBadge(launch.liquidityTax.bps)}</span>}
+          {showChain && <span className={styles.chain} data-chain={launch.chain}>{CHAIN_NAMES[launch.chain]}</span>}
         </span>
       </Link>
       <span className={`${styles.num} ${styles.price}`} data-label="Price">{launch.market.price === null ? "-" : <Price value={launch.market.price} />}</span>
@@ -108,7 +115,12 @@ export function CoinRow({ launch, now, platform }: { launch: LaunchSummary; now:
           <span className={styles.graduated}>Graduated</span>
         )}
       </span>
-      <span className={`${styles.num} ${styles.holders}`} data-label="Holders">{launch.market.holders.toLocaleString("en-US")}</span>
+      {/* Nothing counts a coin's holders on an EVM chain yet (#256): its count is unknown, drawn as the table draws an unknown, never 0. */}
+      {isEvm(launch.chain) ? (
+        <span className={`${styles.num} ${styles.holders} ${styles.none}`} data-label="Holders" title="Not counted on this chain yet">-</span>
+      ) : (
+        <span className={`${styles.num} ${styles.holders}`} data-label="Holders">{launch.market.holders.toLocaleString("en-US")}</span>
+      )}
       <span className={`${styles.num} ${styles.when}`} data-label="Age">
         <RelativeTime iso={launch.createdAt} now={now} />
       </span>

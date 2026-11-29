@@ -8,6 +8,7 @@ import { CreatorLockClaimRequest, type CreatorLockStatus, type PreparedCreatorLo
 import { launches, type Db } from "@launchpad/db";
 import type { AppEnv } from "../env";
 import { creatorLockTerms } from "./launches";
+import { evmCreatorLock, prepareEvmLockClaim } from "../evm/coinReads";
 
 /**
  * A coin's Creator Lock (ADR 0023, #186): what the chain holds for the Creator and what has unlocked, and the claim of
@@ -52,9 +53,13 @@ function shareFigures(lock: CreatorLockState, now: number) {
   return { amount: lock.share.amount, unlocked, claimed: lock.share.claimed, claimable };
 }
 
+const EVM_COIN = /^0x[0-9a-fA-F]{40}$/;
+
 const iso = (seconds: number | null) => (seconds === null ? null : new Date(seconds * 1000).toISOString());
 
 creatorLockRoutes.get("/launches/:mint/lock", async (c) => {
+  // A coin on an EVM chain (#256): its lock is a contract of ours, read at one block.
+  if (EVM_COIN.test(c.req.param("mint"))) return c.json(await evmCreatorLock(c, c.req.param("mint")));
   const cfg = c.get("cfg");
   const launch = await lockedLaunch(c.get("db"), c.req.param("mint"));
   const { lock, now } = await readLock(new Connection(cfg.rpcUrl, "confirmed"), cfg.launchlab, launch.pool, new PublicKey(launch.creator));
@@ -82,6 +87,7 @@ creatorLockRoutes.get("/launches/:mint/lock", async (c) => {
  * when nothing new has unlocked since the last claim.
  */
 creatorLockRoutes.post("/launches/:mint/lock/claim", async (c) => {
+  if (EVM_COIN.test(c.req.param("mint"))) return c.json(await prepareEvmLockClaim(c, c.req.param("mint")));
   const cfg = c.get("cfg");
   const request = CreatorLockClaimRequest.safeParse(await c.req.json().catch(() => null));
   if (!request.success) return c.json({ error: "invalid claim request", details: request.error.issues }, 400);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ChainAddress } from "./chains";
 import { CandleInterval } from "./trades";
 
 /**
@@ -36,7 +37,7 @@ export type XAccount = z.infer<typeof XAccount>;
 export const TradeMark = z.object({
   /** Start of the candle, in Unix seconds: the bar the mark sits on. */
   time: z.number().int(),
-  wallet: base58,
+  wallet: ChainAddress,
   side: z.enum(["buy", "sell"]),
   /** How many trades the mark stands for. */
   trades: z.number().int().positive(),
@@ -82,7 +83,7 @@ export const MarkQuery = z.object({
   to: z.coerce.number().int().nonnegative(),
   trades: z.enum(["key", "all", "none"]).default("key"),
   mentions: z.enum(["true", "false"]).default("true"),
-  wallet: base58.optional(),
+  wallet: ChainAddress.optional(),
 });
 export type MarkQuery = z.input<typeof MarkQuery>;
 

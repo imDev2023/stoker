@@ -5,7 +5,8 @@ import type { CreatorEarningsDestination, EvmLaunchOptions, EvmLaunchQuote, EvmQ
 import { getEvmLaunchQuote } from "@/lib/api";
 import { LOCK_TIME_STEPS, lockSchedule, lockSentence, lockShare, lockSizes, lockTime, lockTimes, type LockUnlock } from "@/lib/creatorLock";
 import { DESTINATION_NAMES, destinationChoiceLine } from "@/lib/earnings";
-import { formatUnits, parseUnits, quoteTicker } from "@/lib/format";
+import type { QuoteRef } from "@launchpad/contract";
+import { formatUnits, parseUnits, quoteTicker, rawFromShown, shownRaw } from "@/lib/format";
 import { LIQUIDITY_LAUNCH, liquidityLine } from "@/lib/liquidityLaunch";
 import { burnShareTitle, burnShareWords } from "@/lib/rewardBurn";
 import { OptionRow } from "./OptionRow";
@@ -62,8 +63,10 @@ export function useEvmLaunchOptions(options: EvmLaunchOptions, quote: EvmQuoteOp
   const [quoteError, setQuoteError] = useState<{ key: string; message: string } | null>(null);
 
   const symbol = quote ? quoteTicker(quote) : null;
-  const firstBuy = quote ? parseUnits(firstBuyText, quote.decimals) : null;
-  const firstBuyInvalid = quote !== null && firstBuyText.trim() !== "" && firstBuy === null;
+  // Typed as a wallet shows the asset: a Stock Token through its multiplier in force (#256, story 31); sent in raw units.
+  const firstBuyShown = quote ? parseUnits(firstBuyText, quote.decimals) : null;
+  const firstBuy = quote && firstBuyShown !== null ? rawFromShown(firstBuyShown, quote) : null;
+  const firstBuyInvalid = quote !== null && firstBuyText.trim() !== "" && firstBuyShown === null;
 
   const sizes = lockSizes(options.creatorLock.maxBps);
   const lockOffered = sizes.length > 0;
@@ -425,3 +428,6 @@ export function EvmFirstBuy({ options: o }: { options: EvmLaunchOptionsState }) 
  * The two are joined by a no-break space, so a sentence that holds one never breaks between the figure and its ticker.
  */
 export const exact = (raw: string, decimals: number, symbol: string) => `${formatUnits(raw, decimals, decimals)}\u00a0${symbol}`;
+
+/** A raw amount of the Quote Asset said exactly as a wallet shows it: a Stock Token's through its multiplier in force (#256). */
+export const exactQuote = (raw: string, quote: Pick<QuoteRef, "decimals" | "multiplier">, symbol: string) => exact(shownRaw(raw, quote).toString(), quote.decimals, symbol);

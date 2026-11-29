@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { pageMeta } from "@/lib/meta";
-import { listLaunchQuotes, listQuotes } from "@/lib/api";
+import { listEvmQuoteAssets, listLaunchQuotes, listQuotes } from "@/lib/api";
 import { assetsQueryFrom } from "@/lib/assets";
 import { visitorChains } from "@/lib/visitorChains";
+import { evmChainsOf } from "@/lib/chains";
 import { AssetDirectory } from "@/components/AssetDirectory";
+import { EvmAssetList } from "@/components/EvmAssetList";
 
 export const metadata: Metadata = pageMeta({
   path: "/assets",
@@ -13,8 +15,23 @@ export const metadata: Metadata = pageMeta({
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
-/** The assets page (ADR 0010): the whole Quote Registry, grouped, searched and filtered, with how many coins each asset has. */
+/**
+ * The assets page (ADR 0010): the whole Quote Registry, grouped, searched and filtered, with how many coins each asset
+ * has; then, for each EVM chain the visitor is shown (#256), that chain's listed Quote Assets. A chain whose list can't
+ * be read just now is left out, never the page.
+ */
 export default async function AssetsPage({ searchParams }: Props) {
-  const [query, { quotes }, { quotes: inUse }] = await Promise.all([searchParams.then(assetsQueryFrom), listQuotes(), visitorChains().then(listLaunchQuotes)]);
-  return <AssetDirectory quotes={quotes} inUse={inUse} initialQuery={query} />;
+  const chains = await visitorChains();
+  const [query, { quotes }, { quotes: inUse }, evmLists] = await Promise.all([
+    searchParams.then(assetsQueryFrom),
+    listQuotes(),
+    listLaunchQuotes(chains),
+    Promise.all(evmChainsOf(chains).map((chain) => listEvmQuoteAssets(chain).catch(() => null))),
+  ]);
+  return (
+    <>
+      <AssetDirectory quotes={quotes} inUse={inUse} initialQuery={query} />
+      {evmLists.map((list) => list && <EvmAssetList key={list.chain} list={list} inUse={inUse} />)}
+    </>
+  );
 }

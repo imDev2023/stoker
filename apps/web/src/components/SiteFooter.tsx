@@ -5,9 +5,11 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { PlatformInfo } from "@launchpad/contract";
 import { API_URL } from "@/lib/api";
-import { EXCLUDED_REGIONS, RISK_SENTENCE } from "@/lib/legal";
-import { COMPACT_FOOTER_LINKS, FOOTER_GROUPS } from "@/lib/site";
+import { excludedRegions, excludedRegionsShort, RISK_SENTENCE } from "@/lib/legal";
+import { evmChainsOf } from "@/lib/chains";
+import { COMPACT_FOOTER_LINKS, CONTRACTS_LINK, FOOTER_GROUPS, type NavLink } from "@/lib/site";
 import { Address } from "./Address";
+import { useChains } from "./ChainsProvider";
 import { Mark } from "./Mark";
 import { SocialLinks } from "./SocialLinks";
 import styles from "./SiteFooter.module.css";
@@ -64,6 +66,10 @@ function Status({ cluster }: { cluster: PlatformInfo["cluster"] }) {
  */
 export function SiteFooter({ platform }: { platform: PlatformInfo }) {
   const pathname = usePathname();
+  const chains = useChains();
+  // The contracts page is a page only where an EVM chain is shown: its link follows the API's there (#256).
+  const withContracts = (links: readonly NavLink[]): readonly NavLink[] =>
+    evmChainsOf(chains).length === 0 ? links : links.flatMap((l) => (l.href === "/api" ? [l, CONTRACTS_LINK] : [l]));
   if (pathname !== "/") {
     return (
       <footer className={styles.compact}>
@@ -73,7 +79,7 @@ export function SiteFooter({ platform }: { platform: PlatformInfo }) {
             Stoker
           </Link>
           <nav className={styles.links} aria-label="Footer">
-            {COMPACT_FOOTER_LINKS.map((l) => (
+            {withContracts(COMPACT_FOOTER_LINKS).map((l) => (
               <FooterLink key={l.href} href={l.href} label={l.label} />
             ))}
           </nav>
@@ -81,7 +87,8 @@ export function SiteFooter({ platform }: { platform: PlatformInfo }) {
           <Status cluster={platform.cluster} />
           {/* One row at 1440 with the links beside it (the risk page is among them), under them when the row is full. */}
           <p className={styles.line}>
-            <strong>Coins launched here can lose all their value.</strong> Not for the US, UK, Canada or sanctioned countries.
+            {/* One text node, as the line was before #256, so a Solana-only footer draws exactly as it did. */}
+            <strong>Coins launched here can lose all their value.</strong>{` Not for ${excludedRegionsShort(chains)}.`}
           </p>
         </div>
       </footer>
@@ -104,7 +111,7 @@ export function SiteFooter({ platform }: { platform: PlatformInfo }) {
             <div key={g.title} className={styles.group}>
               <h2 className={styles.title}>{g.title}</h2>
               <ul className={styles.list}>
-                {g.links.map((l) => (
+                {withContracts(g.links).map((l) => (
                   <li key={l.href}>
                     <FooterLink href={l.href} label={l.label} />
                   </li>
@@ -127,7 +134,7 @@ export function SiteFooter({ platform }: { platform: PlatformInfo }) {
         <div className={`col-12 ${styles.legal}`}>
           <p>
             <strong>{RISK_SENTENCE}</strong> Stoker is an interface to Raydium&apos;s LaunchLab program on Solana and never holds your funds. Fees
-            are set on-chain and shown on every page. The site is not available to people in {EXCLUDED_REGIONS}, and nothing on it is financial
+            are set on-chain and shown on every page. The site is not available to people in {excludedRegions(chains)}, and nothing on it is financial
             advice. <Link href="/risk">Read the risk disclosure</Link>.
           </p>
         </div>

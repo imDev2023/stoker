@@ -1,9 +1,9 @@
 import type { MetadataRoute } from "next";
 import { LAUNCH_LIST_MAX } from "@launchpad/contract";
 import { listLaunches, listQuotes } from "@/lib/api";
-import { PUBLIC_CHAINS } from "@/lib/chains";
+import { evmChainsOf, PUBLIC_CHAINS } from "@/lib/chains";
 import { siteOrigin } from "@/lib/origin";
-import { API_LINK, SITE_PAGES } from "@/lib/site";
+import { API_LINK, CONTRACTS_LINK, SITE_PAGES } from "@/lib/site";
 
 /** The API pages its list by offset up to here, so a sitemap names the newest ten thousand coins. */
 const COINS_MAX = 10_000;
@@ -28,6 +28,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     at("/"),
     ...SITE_PAGES.map((p) => at(p.href)),
     at(API_LINK.href),
+    // The contracts page is a page only where an EVM chain is public (#256).
+    ...(evmChainsOf(PUBLIC_CHAINS).length > 0 ? [at(CONTRACTS_LINK.href)] : []),
     ...coins.map((mint) => at(`/coin/${mint}`)),
     ...quotes.quotes.map((q) => at(`/assets/${q.mint}`)),
   ];

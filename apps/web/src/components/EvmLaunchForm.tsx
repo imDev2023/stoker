@@ -8,7 +8,7 @@ import { ApiRequestError, LaunchRefusedError, getLaunch, prepareEvmLaunch, repor
 import { lockSentence } from "@/lib/creatorLock";
 import { DESTINATION_SUMMARY } from "@/lib/earnings";
 import { EvmReverted, isRejection, isShortOfFunds, waitForReceipt } from "@/lib/evmWallet";
-import { formatAmount, formatUnits, quoteTicker, type ExplorerTarget } from "@/lib/format";
+import { formatAmount, formatUnits, quoteAmountShown, quotePriceShown, quoteTicker, shownRaw, type ExplorerTarget } from "@/lib/format";
 import { LINK_KINDS, linkProblem, type LinkKind } from "@/lib/links";
 import { LIQUIDITY_LAUNCH } from "@/lib/liquidityLaunch";
 import { burnShareTitle } from "@/lib/rewardBurn";
@@ -16,7 +16,7 @@ import { Address } from "./Address";
 import { CoinCard, type CoinCardData } from "./CoinCard";
 import { useCopyCheck } from "./CopyCheck";
 import { Disclaimer, hasAcceptedDisclaimer } from "./Disclaimer";
-import { EvmEarningsChoice, EvmFirstBuy, EvmLaunchType, EvmLockChoice, EvmQuoteChooser, evmSupplyShare, exact, useEvmLaunchOptions, type EvmLaunchOptionsState } from "./EvmLaunchOptions";
+import { EvmEarningsChoice, EvmFirstBuy, EvmLaunchType, EvmLockChoice, EvmQuoteChooser, evmSupplyShare, exactQuote, useEvmLaunchOptions, type EvmLaunchOptionsState } from "./EvmLaunchOptions";
 import { useEvmWallet } from "./EvmWalletProvider";
 import { CoinFields, LinkFields, useElapsed, useStickySide, type FieldRefusals, type LaunchDraft } from "./LaunchFields";
 import { Ring } from "./Mark";
@@ -60,12 +60,14 @@ const PREPARE_ROUNDS = 4;
  * asset before anything is signed, and the unaudited statement above the action.
  */
 export function EvmLaunchForm({
-  options, platform, initialName = "", initialSymbol = "", chainSection, draft = null, onDraft,
+  options, platform, initialName = "", initialSymbol = "", initialQuote = null, chainSection, draft = null, onDraft,
 }: {
   options: EvmLaunchOptions;
   platform: PlatformInfo;
   initialName?: string;
   initialSymbol?: string;
+  /** An asset's page links here with its address (#256), so the form opens on that Quote Asset where the chain lists it. */
+  initialQuote?: string | null;
   /** The form's first section where the site shows more than one chain. */
   chainSection?: ReactNode;
   draft?: LaunchDraft | null;
@@ -80,7 +82,9 @@ export function EvmLaunchForm({
   const [links, setLinks] = useState<Record<LinkKind, string>>(() => draft?.links ?? (Object.fromEntries(LINK_KINDS.map((k) => [k, ""])) as Record<LinkKind, string>));
   const [moreLinks, setMoreLinks] = useState(false);
   const [image, setImage] = useState<File | null>(draft?.image ?? null);
-  const [quoteAddress, setQuoteAddress] = useState<string | null>(options.quotes[0]?.mint ?? null);
+  const [quoteAddress, setQuoteAddress] = useState<string | null>(
+    () => options.quotes.find((q) => initialQuote !== null && q.mint.toLowerCase() === initialQuote.toLowerCase())?.mint ?? options.quotes[0]?.mint ?? null,
+  );
   const [step, setStep] = useState<Step>({ kind: "editing" });
   const [error, setError] = useState<string | null>(null);
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
@@ -271,11 +275,11 @@ export function EvmLaunchForm({
     symbol: symbol || "TICKER",
     name: name.trim() || "Your coin",
     quote: ticker ?? options.native.symbol,
-    price: quote?.listing.startPrice ?? null,
+    price: quote ? quotePriceShown(quote.listing.startPrice, quote) : null,
     change24h: null,
     progress: 0,
     curve: "live",
-    volume: `${firstBuy && quote ? formatUnits(firstBuy.amountIn, quote.decimals, 4) : "0"} ${ticker ?? options.native.symbol}`,
+    volume: `${firstBuy && quote ? quoteAmountShown(firstBuy.amountIn, quote, 4) : "0"} ${ticker ?? options.native.symbol}`,
     rewardTaxBps: o.rewardTax,
     rewardBurnBps: o.rewardTax === null ? 0 : o.rewardBurn,
     rewardLiquidityBps: o.rewardTax === null ? 0 : o.rewardLiquidity,
@@ -414,7 +418,7 @@ function Summary({ options, o, ticker, symbol, preview, step, failed, error, exp
   const connected = evm?.connected ?? null;
   const wrongNetwork = onAnotherNetwork(connected, options.chainId);
   const prepared = step.kind === "signing" || step.kind === "confirming" ? step.prepared : null;
-  const preparedFirstBuy = prepared?.firstBuy && quote && ticker ? exact(prepared.firstBuy.amountIn, quote.decimals, ticker) : null;
+  const preparedFirstBuy = prepared?.firstBuy && quote && ticker ? exactQuote(prepared.firstBuy.amountIn, quote, ticker) : null;
   // An amount and its ticker are joined by a no-break space, so a sentence never breaks between the two.
   const fee = (wei: string) => `${formatUnits(wei, native.decimals, 8)}\u00a0${native.symbol}`;
 
@@ -438,15 +442,15 @@ function Summary({ options, o, ticker, symbol, preview, step, failed, error, exp
           <>
             <div>
               <dt>Start price</dt>
-              <dd><Price value={listing.startPrice} /> {ticker}</dd>
+              <dd><Price value={quotePriceShown(listing.startPrice, quote)} /> {ticker}</dd>
             </div>
             <div>
               <dt>Opening Value</dt>
-              <dd>{formatAmount(listing.openingValue, quote.decimals)} {ticker}</dd>
+              <dd>{formatAmount(shownRaw(listing.openingValue, quote).toString(), quote.decimals)} {ticker}</dd>
             </div>
             <div>
               <dt>Graduates at</dt>
-              <dd className={styles.factWords}><Price value={listing.startPrice * listing.graduationMultiple} /> {ticker}, held for one hour</dd>
+              <dd className={styles.factWords}><Price value={quotePriceShown(listing.startPrice * listing.graduationMultiple, quote)} /> {ticker}, held for one hour</dd>
             </div>
           </>
         ) : (
@@ -491,7 +495,7 @@ function Summary({ options, o, ticker, symbol, preview, step, failed, error, exp
           <>
             <div>
               <dt>First buy</dt>
-              <dd>{exact(firstBuy.amountIn, quote.decimals, ticker)}</dd>
+              <dd>{exactQuote(firstBuy.amountIn, quote, ticker)}</dd>
             </div>
             <div>
               <dt>You get</dt>

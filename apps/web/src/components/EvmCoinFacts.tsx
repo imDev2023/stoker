@@ -19,8 +19,8 @@ import styles from "./CoinFacts.module.css";
  * the coin's own pool), the Creator Lock, what the Creator earns in words (the Fees page has the figures), the liquidity
  * and Graduation as an EVM chain has them, the dates, the Copy Protection, and the coin's own links. No link leaves for a
  * Solana explorer or aggregator: every address goes to the chain's own explorer, and a pool's id, which is no address,
- * is written out to copy. What the page reads from the chain for a Solana coin (holders, trust figures, the lock's
- * stage, rewards) is left out until an EVM chain has those reads.
+ * is written out to copy. The trust figures, the Creator Lock's stage and Graduation are the market's own cards (#256);
+ * holders and rewards are left out until an EVM chain has those reads.
  */
 export function EvmCoinFacts({ launch, chainName, explorer, renderedAt }: {
   launch: LaunchSummary;

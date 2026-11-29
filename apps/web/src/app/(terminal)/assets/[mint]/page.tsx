@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPlatform, getQuoteAsset, listLaunches, listLaunchQuotes } from "@/lib/api";
-import { assetKind, CATEGORY_NOTES, formatUsd, graduationInWords, marketNote, marketTitle, tokenProgramName } from "@/lib/assets";
-import { isSol, quoteTicker } from "@/lib/format";
+import type { Chain, EvmChain, EvmQuoteAsset } from "@launchpad/contract";
+import { getEvmQuoteAsset, getPlatform, getQuoteAsset, listChains, listLaunches, listLaunchQuotes } from "@/lib/api";
+import { assetKind, CATEGORY_NOTES, evmAssetKind, evmAssetNote, formatUsd, graduationInWords, marketNote, marketTitle, tokenProgramName } from "@/lib/assets";
+import { CHAIN_NAMES, evmChainsOf } from "@/lib/chains";
+import { isSol, multiplierWords, quotePriceShown, quoteTicker } from "@/lib/format";
 import { breadcrumbList, pageMeta } from "@/lib/meta";
 import { siteOrigin } from "@/lib/origin";
 import { visitorChains } from "@/lib/visitorChains";
@@ -23,8 +25,30 @@ type Props = { params: Promise<{ mint: string }> };
 
 const COINS_SHOWN = 8;
 
+/** An asset on an EVM chain is named by its contract's address, which no Solana mint can be taken for: base58 has no 0. */
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+/** The asset at an address on the first EVM chain the visitor is shown that lists it (#256); null where none does. */
+async function shownEvmAsset(address: string, chains: readonly Chain[]): Promise<{ chain: EvmChain; quote: EvmQuoteAsset } | null> {
+  for (const chain of evmChainsOf(chains)) {
+    const quote = await getEvmQuoteAsset(chain, address).catch(() => null);
+    if (quote) return { chain, quote };
+  }
+  return null;
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { mint } = await params;
+  if (EVM_ADDRESS.test(mint)) {
+    const found = await shownEvmAsset(mint, await visitorChains());
+    if (!found) return pageMeta({ path: `/assets/${mint}`, title: "Asset not found", index: false });
+    const ticker = quoteTicker(found.quote);
+    return pageMeta({
+      path: `/assets/${found.quote.mint}`,
+      title: `${ticker} as a Quote Asset on ${CHAIN_NAMES[found.chain]}`,
+      description: `Launch a coin on ${CHAIN_NAMES[found.chain]} priced in ${ticker}: its terms, the coins paired with it, and what its issuer can do with it.`,
+    });
+  }
   const quote = await getQuoteAsset(mint).catch(() => null);
   if (!quote) return pageMeta({ path: `/assets/${mint}`, title: "Asset not found", index: false });
   const ticker = quoteTicker(quote);
@@ -43,6 +67,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  */
 export default async function AssetPage({ params }: Props) {
   const { mint } = await params;
+  if (EVM_ADDRESS.test(mint)) return <EvmAssetPage address={mint} />;
   const quote = await getQuoteAsset(mint);
   if (!quote) notFound();
   const chains = await visitorChains();
@@ -179,6 +204,136 @@ export default async function AssetPage({ params }: Props) {
           trader; none stops a launch or a trade.
         </p>
         <QuoteLabelList quote={quote} />
+      </section>
+
+      <Link href="/assets" className={`button button-ghost ${styles.back}`}>All assets</Link>
+    </article>
+  );
+}
+
+/**
+ * One Quote Asset on an EVM chain (#256, ADR 0028), in the Solana page's shape: its name, its kind ("Stock Token" for a
+ * Stock Token and nothing else) and its chain in plain text; its Listing (the start price and the Graduation multiple),
+ * a Stock Token's multiplier in force, through which every amount is shown, and its contract on the chain's explorer;
+ * the coins paired with it; and under "Further information" its Quote Risk Labels, the issuer's powers among them.
+ * An asset no EVM chain the visitor is shown lists is a 404.
+ */
+async function EvmAssetPage({ address }: { address: string }) {
+  const chains = await visitorChains();
+  const found = await shownEvmAsset(address, chains);
+  if (!found) notFound();
+  const { chain, quote } = found;
+  const [platform, paired, inUse, chainList] = await Promise.all([
+    getPlatform(),
+    listLaunches({ chains, chain, quote: quote.mint, sort: "market_cap", limit: COINS_SHOWN }),
+    listLaunchQuotes(chains, chain),
+    listChains().catch(() => null),
+  ]);
+  const chainName = chainList?.chains.find((c) => c.chain === chain)?.name ?? CHAIN_NAMES[chain];
+  const explorer = chainList?.chains.find((c) => c.chain === chain)?.explorer ?? null;
+  const ticker = quoteTicker(quote);
+  const origin = await siteOrigin();
+  const coins = inUse.quotes.find((q) => q.chain === chain && q.mint.toLowerCase() === quote.mint.toLowerCase())?.launches ?? 0;
+  const now = Date.now();
+  const kind = evmAssetKind(quote);
+  const name = quote.name && quote.name.toLowerCase() !== quote.symbol?.toLowerCase() ? quote.name : null;
+  const subtitle = [name, kind, chainName].filter((s, i, all) => s && all.indexOf(s) === i).join(" · ");
+  const multiplier = multiplierWords(quote);
+  const launchHref = `/launch?chain=${chain}&quote=${quote.mint}`;
+  const boardHref = `/coins?chain=${chain}&quote=${quote.mint}`;
+
+  return (
+    <article className={`shell ${styles.page}`}>
+      <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", "/assets"], [ticker, `/assets/${quote.mint}`]])} />
+      <header className={styles.head}>
+        <QuoteLogo quote={quote} size={64} />
+        <div className={styles.titles}>
+          <h1 className={`t-h1 ${styles.ticker}`}>{ticker}</h1>
+          <p className={styles.name}>{subtitle}</p>
+          <p className={styles.note}>{evmAssetNote(quote, chainName)}</p>
+        </div>
+        <div className={styles.action}>
+          <Link href={launchHref} className="button button-primary">Stoke a coin paired with {ticker}</Link>
+        </div>
+      </header>
+
+      <dl className={`card ${styles.facts}`} aria-label={`${ticker} facts`}>
+        <div>
+          <dt>Chain</dt>
+          <dd>{chainName}</dd>
+        </div>
+        <div>
+          <dt>A coin starts at</dt>
+          <dd>
+            <span className="mono"><Price value={quotePriceShown(quote.listing.startPrice, quote)} /> {ticker}</span>
+            <span className={styles.aside}>a coin, the Listing&apos;s start price</span>
+          </dd>
+        </div>
+        <div>
+          <dt>A coin graduates at</dt>
+          <dd>
+            <span className="mono"><Price value={quotePriceShown(quote.listing.startPrice * quote.listing.graduationMultiple, quote)} /> {ticker}</span>
+            <span className={styles.aside}>{quote.listing.graduationMultiple.toLocaleString("en-US")} times the start price, held for one hour</span>
+          </dd>
+        </div>
+        {multiplier !== null && (
+          <div data-multiplier={quote.multiplier}>
+            <dt>Multiplier in force</dt>
+            <dd>
+              <span className="mono">{multiplier}</span>
+              <span className={styles.aside}>Amounts are shown through its multiplier in force, {multiplier}, as a wallet shows them.</span>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Coins paired with {ticker}</dt>
+          <dd>
+            <span className="mono">{coins.toLocaleString("en-US")}</span>
+            {coins > 0 && <Link href={boardHref} className={styles.factLink}>See them on the board</Link>}
+          </dd>
+        </div>
+        <div>
+          <dt>Decimals</dt>
+          <dd>{quote.decimals}</dd>
+        </div>
+        {!quote.native && (
+          <div>
+            <dt>Contract</dt>
+            <dd>
+              {quote.explorer ? (
+                <a className="mono" href={quote.explorer} target="_blank" rel="noreferrer" title={quote.mint}>{`${quote.mint.slice(0, 4)}…${quote.mint.slice(-4)}`}</a>
+              ) : explorer ? (
+                <Address value={quote.mint} platform={{ cluster: platform.cluster, rpcUrl: platform.rpcUrl, explorer }} />
+              ) : (
+                <Address value={quote.mint} />
+              )}
+              <CopyButton value={quote.mint} label="Copy contract" />
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      <section className={styles.coins} aria-labelledby="paired-coins-title">
+        <div className={styles.coinsHead}>
+          <h2 id="paired-coins-title" className={`t-h3 ${styles.cardTitle}`}>Coins priced in {ticker}</h2>
+          {coins > paired.launches.length && <Link href={boardHref} className={styles.factLink}>All {coins.toLocaleString("en-US")} coins</Link>}
+        </div>
+        {paired.launches.length === 0 ? (
+          <EmptyState title={`Be the first to pair a coin with ${ticker}`} action={<Link href={launchHref} className="button button-primary">Stoke a coin paired with {ticker}</Link>}>
+            None yet. The first coin paired with {ticker} on {chainName} could be yours.
+          </EmptyState>
+        ) : (
+          <CoinTable launches={paired.launches} now={now} platform={platform} label={`Coins paired with ${ticker}`} />
+        )}
+      </section>
+
+      <section className={`card ${styles.card}`} aria-labelledby="further-title">
+        <h2 id="further-title" className={`t-h3 ${styles.cardTitle}`}>Further information</h2>
+        <p className={styles.cardNote}>
+          What {chainName}&apos;s Quote Registry and {ticker}&apos;s contract say about it, the issuer&apos;s powers among them. Each label informs a
+          Creator or trader; none stops a launch or a trade.
+        </p>
+        <QuoteLabelList quote={quote} family="evm" />
       </section>
 
       <Link href="/assets" className={`button button-ghost ${styles.back}`}>All assets</Link>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { LaunchSummary } from "@launchpad/contract";
 import type { CSSProperties } from "react";
 import { formatDelta, formatMarketValue, kindOf, tintOf } from "@/lib/board";
-import { isEvm } from "@/lib/chains";
+import { CHAIN_NAMES, isEvm } from "@/lib/chains";
 import { lockShare } from "@/lib/creatorLock";
 import { quoteTicker } from "@/lib/format";
 import { LIQUIDITY_LAUNCH, liquidityTaxBadge } from "@/lib/liquidityLaunch";
@@ -64,7 +64,13 @@ function CurveState({ launch }: { launch: LaunchSummary }) {
  * the market cap as the headline with the day's line beside it, the price in the Quote Asset with the day's change, the
  * curve, and what it is paired with, its volume and its age under a hairline.
  */
-export function BoardCard({ launch, now, platform }: { launch: LaunchSummary; now: number; platform: ExplorerCluster }) {
+export function BoardCard({ launch, now, platform, showChain = false }: {
+  launch: LaunchSummary;
+  now: number;
+  platform: ExplorerCluster;
+  /** The coin's chain in plain text under its name, where the site shows more than one chain (#256). */
+  showChain?: boolean;
+}) {
   const quote = quoteTicker(launch.quote);
   const { market } = launch;
   const cap = market.marketCap ? formatMarketValue(market.marketCap, launch.quote) : "-";
@@ -103,6 +109,7 @@ export function BoardCard({ launch, now, platform }: { launch: LaunchSummary; no
                 {lockShare(launch.creatorLock.bps)} lock
               </span>
             )}
+            {showChain && <span className={styles.chain} data-chain={launch.chain}>{CHAIN_NAMES[launch.chain]}</span>}
           </span>
         </Link>
         <CoinActions mint={launch.mint} symbol={launch.symbol} platform={platform} chain={launch.chain} className={styles.actions} />

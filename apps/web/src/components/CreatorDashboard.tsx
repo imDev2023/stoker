@@ -9,6 +9,9 @@ import { DESTINATION_APPLIED, DESTINATION_TAGS } from "@/lib/earnings";
 import { graduationFeeSol } from "@/lib/fees";
 import { explorerUrl, formatUnits, formatUtc, quoteTicker, SOL_DECIMALS } from "@/lib/format";
 import { TIER_NAMES, tierCount } from "@/lib/ladder";
+import { evmChainsOf } from "@/lib/chains";
+import { useChains } from "./ChainsProvider";
+import { EvmCreatorEarnings } from "./EvmCreatorEarnings";
 import { QuoteLogo } from "./QuoteLogo";
 import { WalletButton } from "./WalletButton";
 import styles from "./CreatorDashboard.module.css";
@@ -28,12 +31,14 @@ type Loaded = { creator: string; earnings: CreatorEarnings; forwards: CreatorFor
  * sent them, what is still to come and what went where they pointed it instead (ADR 0011), what each coin earned and
  * where its earnings go, and every payment. There is no public creator page
  * (owner, 2026-10-08): without a wallet it asks for one, and the header's account menu leads here only once the wallet
- * has launched a coin. Every payment is on the public Ledger anyway.
+ * has launched a coin. Every payment is on the public Ledger anyway. Where the site shows an EVM chain (#256), the
+ * connected EVM wallet's coins on each follow, so the page lists the Creator's coins on every chain.
  */
 export function CreatorDashboard({ platform }: { platform: PlatformInfo }) {
   const { publicKey } = useWallet();
   const creator = publicKey?.toBase58() ?? null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const evmChains = evmChainsOf(useChains());
 
   useEffect(() => {
     if (!creator) return;
@@ -83,6 +88,8 @@ export function CreatorDashboard({ platform }: { platform: PlatformInfo }) {
       ) : (
         <Earnings earnings={own.earnings} forwards={own.forwards} platform={platform} />
       )}
+      {/* Each EVM chain the site shows (#256): the connected EVM wallet's coins there, under Solana's. */}
+      {evmChains.map((chain) => <EvmCreatorEarnings key={chain} chain={chain} />)}
     </article>
   );
 }

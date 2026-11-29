@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { Chain } from "@launchpad/contract";
+import { EVM_NATIVE, type Chain } from "@launchpad/contract";
 import {
-  getAirdrop, getCoinEarnings, getCoinLiquidityTax, getCoinRewards, getCreatorLock, getEvmLaunchOptions, getHolders, getLaunch, getPlatform, getQuoteAsset, getRewardRules,
-  getTrust, listChains, listTrades,
+  getAirdrop, getCoinEarnings, getCoinLiquidityTax, getCoinRewards, getCreatorLock, getEvmContracts, getEvmCreatorLock, getEvmGraduation, getEvmLaunchOptions,
+  getEvmOutsideTrading, getEvmQuoteAsset, getHolders, getLaunch, getPlatform, getQuoteAsset, getRewardRules, getTrust, listChains, listTrades,
 } from "@/lib/api";
 import { CHAIN_NAMES, evmChainsOf, isEvm } from "@/lib/chains";
 import { explorerUrl, isSol, quoteTicker } from "@/lib/format";
@@ -14,6 +14,7 @@ import { visitorChains } from "@/lib/visitorChains";
 import { AirdropCard } from "@/components/AirdropCard";
 import { CoinMarket, type CoinLink } from "@/components/CoinMarket";
 import { EarningsCard } from "@/components/EarningsCard";
+import { EvmContractsCard, EvmOutsideTradingCard } from "@/components/EvmCoinCards";
 import { EvmCoinMarket } from "@/components/EvmCoinMarket";
 import { JsonLd } from "@/components/JsonLd";
 import { LiquidityTaxCard } from "@/components/LiquidityTaxCard";
@@ -157,10 +158,11 @@ export default async function CoinPage({ params, searchParams }: Props) {
 
 
 /**
- * A coin's page for a coin on an EVM chain (#253): the same breadcrumb and title row, then what the API has for such a
- * coin today, the chart, the trades, the trade panel and the About block with the coin's links and its addresses on the
- * chain's own explorer. The cards a Solana coin's page reads from the chain (holders, trust figures, a Creator Lock's
- * stage, rewards, earnings under a rule) come with an EVM chain's own reads (#256), and none of their endpoints is asked.
+ * A coin's page for a coin on an EVM chain (#253, #256): the same breadcrumb and title row with the trust marks, the
+ * chart with its marks and the Graduation strip, the trades, the trade panel and the About block with the coin's links
+ * and its addresses on the chain's own explorer, then under the grid what Solana's page has there in its own shape: the
+ * Quote Asset and its labels, the share of the coin's trading outside its Stoker pool, and the contracts with the
+ * unaudited statement. Holders are not counted on an EVM chain yet. A read that fails leaves its card out, never the page.
  */
 async function EvmCoinPage({ mint, chains, referrer }: { mint: string; chains: readonly Chain[]; referrer: string | null }) {
   if (evmChainsOf(chains).length === 0) notFound();
@@ -171,9 +173,21 @@ async function EvmCoinPage({ mint, chains, referrer }: { mint: string; chains: r
   const options = await getEvmLaunchOptions(launch.chain).catch(() => null);
   const chain = options ?? (await listChains()).chains.find((c) => c.chain === launch.chain);
   if (!chain) throw new Error(`the API does not read ${launch.chain}`);
+  const evmChain = launch.chain;
+  const [trust, lock, graduation, outside, contracts, quoteAsset] = await Promise.all([
+    getTrust(mint).catch(() => null),
+    launch.creatorLock ? getEvmCreatorLock(mint).catch(() => null) : null,
+    getEvmGraduation(mint).catch(() => null),
+    getEvmOutsideTrading(mint).catch(() => null),
+    getEvmContracts(evmChain).catch(() => null),
+    // The native asset has no labels: no card, and nothing asked.
+    launch.quote.mint.toLowerCase() === EVM_NATIVE ? null : getEvmQuoteAsset(evmChain, launch.quote.mint).catch(() => null),
+  ]);
   const quote = quoteTicker(launch.quote);
   const origin = await siteOrigin();
-  const links: CoinLink[] = [{ label: "Explorer", href: explorerUrl("address", launch.mint, { cluster: platform.cluster, rpcUrl: platform.rpcUrl, explorer: chain.explorer }), external: false }];
+  const explorer = { cluster: platform.cluster, rpcUrl: platform.rpcUrl, explorer: chain.explorer };
+  const links: CoinLink[] = [{ label: "Explorer", href: explorerUrl("address", launch.mint, explorer), external: false }];
+  const coinDecimals = options?.decimals ?? 18;
 
   return (
     <article className={`shell ${styles.page}`}>
@@ -187,8 +201,33 @@ async function EvmCoinPage({ mint, chains, referrer }: { mint: string; chains: r
       </nav>
       <EvmCoinMarket
         initial={launch} platform={platform} chain={{ name: chain.name, explorer: chain.explorer }} options={options} links={links} initialTrades={trades.trades}
-        renderedAt={Date.now()} referrer={referrer}
+        renderedAt={Date.now()} referrer={referrer} initialTrust={trust} initialLock={lock} initialGraduation={graduation}
       />
+
+      {quoteAsset || outside || contracts ? (
+        <section className={`grid ${styles.more}`} aria-label="More about this coin">
+          {quoteAsset && (
+            <section className={`card ${styles.wide} ${styles.quoteLabels}`} aria-labelledby="quote-labels-title">
+              <h2 id="quote-labels-title" className={`t-h3 ${styles.quoteLabelsTitle}`}>Paired with <Link href={`/assets/${quoteAsset.mint}`}>{quote}</Link></h2>
+              <p className={styles.quoteLabelsNote}>
+                Every trade of {launch.symbol} is paid in {quote}. What {chain.name}&apos;s Quote Registry and {quote}&apos;s contract say about it, the
+                issuer&apos;s powers among them; each label informs and none stops a trade.
+              </p>
+              <QuoteLabelList quote={quoteAsset} family="evm" />
+            </section>
+          )}
+          {outside && (
+            <div className={styles.wide}>
+              <EvmOutsideTradingCard outside={outside} launch={launch} explorer={explorer} coinDecimals={coinDecimals} nativeSymbol={options?.native.symbol ?? null} />
+            </div>
+          )}
+          {contracts && (
+            <div className={styles.wide}>
+              <EvmContractsCard launch={launch} contracts={contracts} lock={lock?.lock ?? null} explorer={explorer} />
+            </div>
+          )}
+        </section>
+      ) : null}
     </article>
   );
 }

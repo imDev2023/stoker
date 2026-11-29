@@ -9,12 +9,14 @@ import styles from "./CoinTable.module.css";
  * listed. `label` names the list for assistive technology and the tests; `busy` dims the rows while a new answer is
  * on its way.
  */
-export function CoinTable({ launches, now, platform, label = "Coins", busy = false }: {
+export function CoinTable({ launches, now, platform, label = "Coins", busy = false, showChain = false }: {
   launches: LaunchSummary[];
   now: number;
   platform: ExplorerCluster;
   label?: string;
   busy?: boolean;
+  /** Each row names its coin's chain: where the site shows more than one (#256). */
+  showChain?: boolean;
 }) {
   return (
     <div className={`card ${styles.table}`}>
@@ -27,7 +29,7 @@ export function CoinTable({ launches, now, platform, label = "Coins", busy = fal
       <ul className={styles.rows} aria-busy={busy} aria-label={label}>
         {launches.map((l) => (
           <li key={l.mint}>
-            <CoinRow launch={l} now={now} platform={platform} />
+            <CoinRow launch={l} now={now} platform={platform} showChain={showChain} />
           </li>
         ))}
       </ul>

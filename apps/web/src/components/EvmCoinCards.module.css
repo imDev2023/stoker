@@ -1,0 +1,106 @@
+/* The cards under a coin's market on an EVM chain (#256): trading elsewhere and the contracts, in the page's card style. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+}
+
+.words {
+  margin: 0;
+  max-width: 78ch;
+  font-size: var(--text-ui);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.words a {
+  color: var(--accent);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+
+.note a {
+  color: var(--accent);
+}
+
+/* A share of the trading, a figure in the running sentence. */
+.figure {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* One line a pool or a contract: its name, what it is, and its address with the way to its source. */
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 20px;
+  padding: 10px 0;
+  font-size: var(--text-ui);
+}
+
+.list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.list li:first-child {
+  padding-top: 0;
+}
+
+.list li:last-child {
+  padding-bottom: 0;
+}
+
+.name {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.role {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.where {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  font-size: var(--text-caption);
+}
+
+.where a {
+  color: var(--accent);
+}
+
+@media (max-width: 800px) {
+  .list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .where {
+    justify-content: flex-start;
+  }
+}

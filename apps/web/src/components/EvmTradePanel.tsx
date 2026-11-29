@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { EVM_NATIVE, type EvmLaunchOptions, type EvmTradeQuote, type LaunchSummary, type PlatformInfo, type PreparedEvmTrade, type TradeSide } from "@launchpad/contract";
 import { ApiRequestError, getEvmQuote, getEvmWalletBalances, prepareEvmTrade, reportEvmTransaction } from "@/lib/api";
 import { EvmReverted, isRejection, isShortOfFunds, nativeMoved, erc20Moved, type EvmReceipt } from "@/lib/evmWallet";
-import { explorerUrl, formatUnits, parseUnits, quoteTicker, type ExplorerTarget } from "@/lib/format";
+import { explorerUrl, formatUnits, parseUnits, quoteAmountShown, quotePriceShown, quoteTicker, rawFromShown, shownRaw, type ExplorerTarget } from "@/lib/format";
 import { LIQUIDITY_LAUNCH } from "@/lib/liquidityLaunch";
 import { rewardSharesTail } from "@/lib/rewardBurn";
 import { Disclaimer, hasAcceptedDisclaimer } from "./Disclaimer";
@@ -60,6 +60,8 @@ class Stopped extends Error {}
  * wallet after every fee, each named with what it is for and its amount, never a rate (the Fees page has those). The API
  * prepares each step and the wallet signs it: an approval once per asset, a permit for the trade, then the trade; the
  * slippage limit is the chain's to enforce. What the panel says a trade moved is read from its receipt, never a quote.
+ * A Stock Token is typed, held and shown as a wallet shows it, through its multiplier in force (#256, ADR 0028); the
+ * API is sent raw units.
  */
 export function EvmTradePanel({
   launch, options, platform, referrer = null, sideRequest = null, onTraded,
@@ -95,11 +97,18 @@ export function EvmTradePanel({
   const coinDecimals = options.decimals;
   const nativePair = launch.quote.mint.toLowerCase() === EVM_NATIVE;
   const payDecimals = side === "buy" ? quoteDecimals : coinDecimals;
-  const getDecimals = side === "buy" ? coinDecimals : quoteDecimals;
   const paySymbol = side === "buy" ? quoteSymbol : launch.symbol;
   const getSymbol = side === "buy" ? launch.symbol : quoteSymbol;
-  const amount = parseUnits(amountText, payDecimals);
+  // What the trader typed, in the units a wallet shows, and the raw units a quote and a transaction carry: the same for
+  // every asset but a Stock Token, which is typed through its multiplier in force.
+  const typed = parseUnits(amountText, payDecimals);
+  const typedRaw = typed === null ? null : side === "buy" ? rawFromShown(typed, launch.quote) : typed;
+  const amount = typedRaw !== null && typedRaw > 0n ? typedRaw : null;
   const invalidAmount = amountText.trim() !== "" && amount === null;
+  /** A raw amount of whichever side, as the panel shows it: the Quote Asset's through its multiplier, the coin's as it is. */
+  const quoteShown = (raw: string | bigint, maxFraction = 4) => quoteAmountShown(raw, launch.quote, maxFraction);
+  const payShown = (raw: string | bigint, maxFraction = 4) => (side === "buy" ? quoteShown(raw, maxFraction) : formatUnits(raw.toString(), coinDecimals, maxFraction));
+  const getShown = (raw: string | bigint, maxFraction = 4) => (side === "buy" ? formatUnits(raw.toString(), coinDecimals, maxFraction) : quoteShown(raw, maxFraction));
   const busy = step.kind !== "editing";
   const held = balances ? (side === "buy" ? balances.quote : balances.coins) : null;
   const overBalance = amount !== null && held !== null && amount > held;
@@ -345,18 +354,18 @@ export function EvmTradePanel({
   const taxName = shown?.tax === "liquidity" ? LIQUIDITY_LAUNCH.tax : "Reward Tax";
   // The fees, each by name with what it is for and its amount (owner, 2026-10-30: no rate anywhere but the Fees page).
   // A line whose amount is zero is left out. Uniswap's protocol fee is in whichever asset the trader pays with.
-  const feeLines: { name: string; what: string; raw: string; decimals: number; symbol: string }[] = shown
+  const feeLines: { name: string; what: string; raw: string; inQuote: boolean; symbol: string }[] = shown
     ? [
-        { name: "Platform Fee", what: "to the platform and the Creator", raw: shown.fees.platform, decimals: quoteDecimals, symbol: quoteSymbol },
+        { name: "Platform Fee", what: "to the platform and the Creator", raw: shown.fees.platform, inQuote: true, symbol: quoteSymbol },
         {
-          name: taxName, raw: shown.fees.tax, decimals: quoteDecimals, symbol: quoteSymbol,
+          name: taxName, raw: shown.fees.tax, inQuote: true, symbol: quoteSymbol,
           what: shown.tax === "liquidity" ? `into ${launch.symbol}'s own pool` : `to ${launch.symbol}'s holders${rewardSharesTail(launch.rewardTax?.burnBps ?? 0, launch.rewardTax?.liquidityBps ?? 0)}`,
         },
-        { name: "Opening Fee", what: `into ${launch.symbol}'s own liquidity`, raw: shown.fees.opening, decimals: quoteDecimals, symbol: quoteSymbol },
-        { name: "Referrer Fee", what: "to the address that brought this trade", raw: shown.fees.referrer, decimals: quoteDecimals, symbol: quoteSymbol },
+        { name: "Opening Fee", what: `into ${launch.symbol}'s own liquidity`, raw: shown.fees.opening, inQuote: true, symbol: quoteSymbol },
+        { name: "Referrer Fee", what: "to the address that brought this trade", raw: shown.fees.referrer, inQuote: true, symbol: quoteSymbol },
         {
           name: "Uniswap's protocol fee", what: "set and kept by Uniswap", raw: shown.protocolFee.amount,
-          decimals: shown.protocolFee.asset === "quote" ? quoteDecimals : coinDecimals, symbol: shown.protocolFee.asset === "quote" ? quoteSymbol : launch.symbol,
+          inQuote: shown.protocolFee.asset === "quote", symbol: shown.protocolFee.asset === "quote" ? quoteSymbol : launch.symbol,
         },
       ].filter((line) => BigInt(line.raw) > 0n)
     : [];
@@ -370,7 +379,7 @@ export function EvmTradePanel({
           {done.side === "buy" ? "Bought" : "Sold"}{" "}
           {done.coins && <><span className="mono">{formatUnits(done.coins, coinDecimals, 0)}</span>{" "}</>}
           {launch.symbol}
-          {done.quote && <> for <span className="mono">{formatUnits(done.quote, quoteDecimals, 6)}</span> {quoteSymbol}</>}.{" "}
+          {done.quote && <> for <span className="mono">{quoteShown(done.quote, 6)}</span> {quoteSymbol}</>}.{" "}
         </>
       )}
       <a href={explorerUrl("tx", done.hash, explorer)} target="_blank" rel="noreferrer">View transaction</a>
@@ -394,7 +403,7 @@ export function EvmTradePanel({
             <label htmlFor="trade-amount">You pay</label>
             {held !== null && (
               <span className={styles.balance}>
-                Balance <span className="mono">{formatUnits(held.toString(), payDecimals)}</span> {paySymbol}
+                Balance <span className="mono">{payShown(held)}</span> {paySymbol}
               </span>
             )}
           </div>
@@ -418,7 +427,7 @@ export function EvmTradePanel({
               : overBalance
                 ? held === 0n
                   ? `Your wallet has no ${paySymbol}.`
-                  : `You have ${formatUnits(held!.toString(), payDecimals)} ${paySymbol}. Enter a smaller amount.`
+                  : `You have ${payShown(held!)} ${paySymbol}. Enter a smaller amount.`
                 : side === "buy"
                   ? `Paid in ${quoteSymbol}, fees included.`
                   : "The coins you sell go to the coin's own pool."}
@@ -430,7 +439,7 @@ export function EvmTradePanel({
                 type="button"
                 className="chip"
                 disabled={!held || held === 0n}
-                onClick={() => edit(() => setAmountText(formatUnits(((held! * BigInt(pct)) / 100n).toString(), payDecimals, payDecimals).replace(/,/g, "")))}
+                onClick={() => edit(() => setAmountText(formatUnits((side === "buy" ? shownRaw((held! * BigInt(pct)) / 100n, launch.quote) : (held! * BigInt(pct)) / 100n).toString(), payDecimals, payDecimals).replace(/,/g, "")))}
               >
                 {pct === 100 ? "All" : `${pct}%`}
               </button>
@@ -457,26 +466,26 @@ export function EvmTradePanel({
               <div className={styles.receive}>
                 <dt>You get about</dt>
                 <dd data-amount-out={shown.amountOut}>
-                  <span className="mono">{formatUnits(shown.amountOut, getDecimals, side === "buy" ? 0 : 6)}</span> {getSymbol}
+                  <span className="mono">{getShown(shown.amountOut, side === "buy" ? 0 : 6)}</span> {getSymbol}
                 </dd>
               </div>
               <div>
                 <dt>At least</dt>
                 <dd data-min-amount-out={shown.minAmountOut}>
-                  <span className="mono">{formatUnits(shown.minAmountOut, getDecimals, side === "buy" ? 0 : 6)}</span> {getSymbol}
+                  <span className="mono">{getShown(shown.minAmountOut, side === "buy" ? 0 : 6)}</span> {getSymbol}
                 </dd>
               </div>
               <div>
                 <dt>Price</dt>
                 <dd>
-                  <Price className="mono" value={shown.averagePrice} /> {quoteSymbol}
+                  <Price className="mono" value={quotePriceShown(shown.averagePrice, launch.quote)} /> {quoteSymbol}
                 </dd>
               </div>
               {feeLines.map((line, i) => (
                 <div key={line.name} className={i === 0 ? `${styles.named} ${styles.group}` : styles.named} data-fee={line.name}>
                   <dt>{`${line.name}, ${line.what}`}</dt>
                   <dd>
-                    <span className="mono">{formatUnits(line.raw, line.decimals, 6)}</span> {line.symbol}
+                    <span className="mono">{line.inQuote ? quoteShown(line.raw, 6) : formatUnits(line.raw, coinDecimals, 6)}</span> {line.symbol}
                   </dd>
                 </div>
               ))}
@@ -511,8 +520,8 @@ export function EvmTradePanel({
             {/* An amount and its ticker are joined by a no-break space, so a line never ends between the two. */}
             <p>
               {r.quote.side === "buy"
-                ? `Your wallet pays ${formatUnits(r.quote.amountIn, quoteDecimals, quoteDecimals)}\u00a0${quoteSymbol}, and the network fee in ${options.native.symbol}.`
-                : `Your wallet pays ${formatUnits(r.quote.amountIn, coinDecimals, coinDecimals)}\u00a0${launch.symbol} and the network fee in ${options.native.symbol}, and receives about ${formatUnits(r.quote.amountOut, quoteDecimals, 6)}\u00a0${quoteSymbol}.`}{" "}
+                ? `Your wallet pays ${quoteShown(r.quote.amountIn, quoteDecimals)}\u00a0${quoteSymbol}, and the network fee in ${options.native.symbol}.`
+                : `Your wallet pays ${formatUnits(r.quote.amountIn, coinDecimals, coinDecimals)}\u00a0${launch.symbol} and the network fee in ${options.native.symbol}, and receives about ${quoteShown(r.quote.amountOut, 6)}\u00a0${quoteSymbol}.`}{" "}
               {askWords(r.step, paySymbol)}{" "}
               {`If the price moves more than ${r.quote.slippageBps / 100}% first, the chain refuses the trade and nothing is traded.`}
             </p>

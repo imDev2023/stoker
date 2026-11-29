@@ -8,7 +8,9 @@ import { chartLook, chartOverrides, chartStudiesOverrides, paintChart, shareFont
 import type { MarksShown, MarkTarget } from "@/lib/chartMarks";
 import { createDatafeed, intervalOf, RESOLUTION, tickerOf, type ChartCurrency, type ChartMeasure, type ChartSeries } from "@/lib/datafeed";
 import { COIN_DECIMALS, formatPriceCompact } from "@/lib/format";
+import { useEvmWallet } from "./EvmWalletProvider";
 import { Price } from "./Price";
+import { useRegion } from "./RegionGate";
 import styles from "./CoinChart.module.css";
 
 const INTERVAL_LABEL: Record<CandleInterval, string> = {
@@ -52,6 +54,12 @@ const TIME_FRAMES = [
 
 const compact = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: n < 1 ? 4 : n < 1000 ? 2 : 0 });
 
+/** The region gate's name for the chart's marks (ADR 0014): the one feature it names on a coin's page, of either chain family (#256). */
+export const CHART_MARKS_FEATURE = "chart-marks";
+
+/** What a chart whose marks are not asked for shows: none. */
+const NO_MARKS: MarksShown = { trades: "none", mentions: false };
+
 /** The visitor's own time zone for the time scale, or the exchange's (UTC) where the browser names none. */
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "exchange";
 
@@ -69,7 +77,11 @@ export function CoinChart({ launch, quote, poll, hasTrades, coinDecimals = COIN_
   quote: string;
   /** The coin's decimals, which its supply is counted in: Solana's launch shape unless the coin's chain says otherwise (#253). */
   coinDecimals?: number;
-  /** Whether the chart offers its marks (#160). A coin on an EVM chain has none yet, and the chart then never asks for any. */
+  /**
+   * Whether the chart offers its marks (#160), on a coin of either chain family (#256). They are asked for only once the
+   * region gate has answered and `chart-marks` is not withheld where the visitor is: none while the region is unknown,
+   * and a withheld feature shows none and offers no control for them.
+   */
   marks?: boolean;
   /**
    * Where the chart puts its live read: the page calls it in its own refresh (every four seconds, and at once after the
@@ -87,13 +99,23 @@ export function CoinChart({ launch, quote, poll, hasTrades, coinDecimals = COIN_
   const [shown, setShown] = useState<MarksShown>(marks ? { trades: "key", mentions: true } : { trades: "none", mentions: false });
   const [markCount, setMarkCount] = useState<number | null>(null);
   const targets = useRef(new Map<string, MarkTarget>());
-  const wallet = useWallet().publicKey?.toBase58() ?? null;
+  // Whose trades are the visitor's own: the wallet of the coin's chain family.
+  const solanaWallet = useWallet().publicKey?.toBase58() ?? null;
+  const evmWallet = useEvmWallet()?.connected?.address ?? null;
+  const wallet = familyOf(launch.chain) === "evm" ? evmWallet : solanaWallet;
+  // The region gate (ADR 0014): marks are fetched only where `chart-marks` is allowed, and only once that is known.
+  const region = useRegion();
+  const withheld = region.known && region.withheld.has(CHART_MARKS_FEATURE);
+  const marksAllowed = marks && region.known && !withheld;
+  const offersMarks = marks && !withheld;
 
   const market = launch.market;
   // USD for one whole Quote Asset, from the market cap the API prices both ways; null when the asset has no USD price.
   const usdPerQuote = market.marketCap && market.marketCap.usd !== null && market.marketCap.quote > 0 ? market.marketCap.usd / market.marketCap.quote : null;
-  const live = useRef({ price: market.price, usdPerQuote, interval, series, shown, wallet });
-  live.current = { price: market.price, usdPerQuote, interval, series, shown, wallet };
+  // What the datafeed asks for: the marks shown, or none where the gate has not allowed them.
+  const asked = marksAllowed ? shown : NO_MARKS;
+  const live = useRef({ price: market.price, usdPerQuote, interval, series, shown: asked, wallet });
+  live.current = { price: market.price, usdPerQuote, interval, series, shown: asked, wallet };
 
   useEffect(() => {
     // Before the first trade there is nothing to draw: the note stands alone, and the library waits for that trade.
@@ -202,7 +224,7 @@ export function CoinChart({ launch, quote, poll, hasTrades, coinDecimals = COIN_
     setMarkCount(0);
     widget.current.activeChart().clearMarks();
     widget.current.activeChart().refreshMarks();
-  }, [state, shown, wallet]);
+  }, [state, shown, wallet, marksAllowed]);
 
   function changeInterval(next: CandleInterval) {
     setIntervalState(next);
@@ -260,7 +282,7 @@ export function CoinChart({ launch, quote, poll, hasTrades, coinDecimals = COIN_
               </button>
             ))}
           </div>
-          {hasTrades && marks && (
+          {hasTrades && offersMarks && (
             <div className={`segmented ${styles.choice}`} role="group" aria-label="Marks on the chart">
               <button
                 type="button"
@@ -303,7 +325,7 @@ export function CoinChart({ launch, quote, poll, hasTrades, coinDecimals = COIN_
           </p>
         ) : null}
       </div>
-      {hasTrades && (shown.trades !== "none" || shown.mentions) && (
+      {hasTrades && offersMarks && (shown.trades !== "none" || shown.mentions) && (
         <div className={styles.legend}>
           <ul className={styles.keys} aria-label="What the circles mean">
             {shown.trades !== "none" && (

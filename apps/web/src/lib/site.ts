@@ -78,5 +78,11 @@ export const SITE_PAGES: readonly NavLink[] = FOOTER_GROUPS.flatMap((g): NavLink
   (l, i, all) => l.href.startsWith("/") && all.findIndex((o) => o.href === l.href) === i,
 );
 
+/**
+ * The contracts page (#256): each EVM chain's addresses, verified source and ABIs. It exists only where the site shows an
+ * EVM chain, so both footers add it after the API link there and nowhere else; a Solana-only footer does not change.
+ */
+export const CONTRACTS_LINK = { href: "/contracts", label: "Contracts" } as const satisfies NavLink;
+
 /** The one-row footer of every terminal page: the developers' page and the legal pages, so the page ends with its data. */
 export const COMPACT_FOOTER_LINKS = [{ href: API_LINK.href, label: "API" }, ...LEGAL_LINKS] as const satisfies readonly NavLink[];

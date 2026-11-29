@@ -144,6 +144,7 @@ describe.skipIf(!hasEvm)("EVM chain: the Indexer and its provider", () => {
     await caughtUp(wide.url);
     await clients().test.mine({ blocks: 200 });
     rpc.logRanges.length = 0;
+    rpc.logReads.length = 0;
     // Four throttled answers: the first read's three tries, and the next run's first try.
     rpc.fail({ method: "eth_getLogs", times: 4, fault: { http: 429 } });
     const throttled = await indexerRun(wide.url);
@@ -151,9 +152,11 @@ describe.skipIf(!hasEvm)("EVM chain: the Indexer and its provider", () => {
     expect(throttled.run).toMatchObject({ rateLimited: true, leftForLater: true, logBlockRange: 40 });
     const next = await indexerRun(wide.url);
     expect(next.run).toMatchObject({ rateLimited: false, leftForLater: false, logBlockRange: 40 });
-    // Never narrower than the setting but for a run's last, shorter range.
-    expect(rpc.logRanges.filter((w) => w === 40).length).toBeGreaterThanOrEqual(5);
-    expect(rpc.logRanges.filter((w) => w < 40).length).toBeLessThanOrEqual(2);
+    // Never narrower than the setting but for a run's last, shorter range. Counted on the Indexer's own reads, those of our
+    // factory's events: after a run the look for other pools holding our coins (#256) reads the same blocks, ending short too.
+    const own = rpc.logReads.filter((r) => r.addresses.includes(env().evm!.factory.toLowerCase())).map((r) => r.width);
+    expect(own.filter((w) => w === 40).length).toBeGreaterThanOrEqual(5);
+    expect(own.filter((w) => w < 40).length).toBeLessThanOrEqual(2);
 
     // A provider that takes 10 blocks a call: the range halves until one is taken.
     rpc.behaviour.maxLogRange = 10;

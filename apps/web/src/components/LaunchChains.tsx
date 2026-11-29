@@ -20,7 +20,7 @@ import rows from "./LaunchOptions.module.css";
  * them from its contracts, null for a chain it could not read, which is then listed and cannot be chosen.
  */
 export function LaunchChains({
-  platform, quotes, chains, evmOptions, initialQuote = null, initialName = "", initialSymbol = "",
+  platform, quotes, chains, evmOptions, initialQuote = null, initialName = "", initialSymbol = "", initialChain = null,
 }: {
   platform: PlatformInfo;
   quotes: QuoteAsset[];
@@ -29,10 +29,12 @@ export function LaunchChains({
   initialQuote?: string | null;
   initialName?: string;
   initialSymbol?: string;
+  /** The chain to open on, from an asset's page (`?chain=`, #256); `initialQuote` is then that chain's asset. */
+  initialChain?: Chain | null;
 }) {
   const optionsOf = (chain: Chain) => (isEvm(chain) ? (evmOptions[chain] ?? null) : null);
   const offered = (chain: Chain) => !isEvm(chain) || optionsOf(chain) !== null;
-  const [chain, setChain] = useState<Chain>(() => chains.find(offered) ?? chains[0] ?? "solana");
+  const [chain, setChain] = useState<Chain>(() => (initialChain && chains.includes(initialChain) && offered(initialChain) ? initialChain : (chains.find(offered) ?? chains[0] ?? "solana")));
   // The coin's own fields as the form shown last had them, for the form shown next.
   const draft = useRef<LaunchDraft | null>(null);
   const onDraft = useCallback((next: LaunchDraft) => {
@@ -55,7 +57,12 @@ export function LaunchChains({
 
   const options = optionsOf(chain);
   if (options)
-    return <EvmLaunchForm key={chain} options={options} platform={platform} initialName={initialName} initialSymbol={initialSymbol} chainSection={chainSection} draft={draft.current} onDraft={onDraft} />;
+    return (
+      <EvmLaunchForm
+        key={chain} options={options} platform={platform} initialName={initialName} initialSymbol={initialSymbol} initialQuote={chain === initialChain ? initialQuote : null}
+        chainSection={chainSection} draft={draft.current} onDraft={onDraft}
+      />
+    );
   if (isEvm(chain))
     return (
       <div className={`shell ${form.page}`}>
@@ -64,7 +71,7 @@ export function LaunchChains({
     );
   return (
     <LaunchForm
-      key={chain} platform={platform} quotes={quotes} initialQuote={initialQuote} initialName={initialName} initialSymbol={initialSymbol}
+      key={chain} platform={platform} quotes={quotes} initialQuote={initialChain && isEvm(initialChain) ? null : initialQuote} initialName={initialName} initialSymbol={initialSymbol}
       chainSection={chainSection} draft={draft.current} onDraft={onDraft}
     />
   );

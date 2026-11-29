@@ -119,7 +119,7 @@ const isRevertData = (data: unknown): boolean =>
   typeof data === "string" ? /^0x[0-9a-fA-F]{2,}$/.test(data) : typeof data === "object" && data !== null && isRevertData((data as { data?: unknown }).data);
 
 /** The provider throttling us: HTTP 429, or its JSON-RPC error. The moment's, never a fact about a range or a transaction. */
-const isRateLimited = (e: unknown) => {
+export const isRateLimited = (e: unknown) => {
   const node = nodeError(e);
   return httpStatus(e) === 429 || node?.code === 429 || /rate limit|too many requests|compute units|request rate|throttl/i.test(node?.message ?? "");
 };
@@ -129,7 +129,7 @@ const isRateLimited = (e: unknown) => {
  * wide", "ranges over 10000 blocks", "limited to a 10,000 range". Never by a code alone, and never a rate limit, whose
  * text also says "exceeded".
  */
-const isRangeRefused = (e: unknown) =>
+export const isRangeRefused = (e: unknown) =>
   !isRateLimited(e) &&
   /blocks? range|range (is )?too (large|wide)|ranges? over [\d,]+ blocks|more than [\d,]+ (results|logs)|response size|limited to (a )?[\d,]+/i.test(nodeError(e)?.message ?? "");
 /** The node saying a call reverted: JSON-RPC code 3, or a revert's data with any code. Never `-32603` alone, which is the provider's own failure. */

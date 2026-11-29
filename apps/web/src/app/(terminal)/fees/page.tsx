@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { BUDGET_ROWS, REWARD_BURN_SHARES, REWARD_SHARES_MAX_BPS, REWARD_TAX_RATES, TRADER_PROGRAMS_MAX_BPS, type BudgetRow } from "@launchpad/contract";
+import { BUDGET_ROWS, REWARD_BURN_SHARES, REWARD_SHARES_MAX_BPS, REWARD_TAX_RATES, TRADER_PROGRAMS_MAX_BPS, type BudgetRow, type EvmChainFees } from "@launchpad/contract";
 import { getBurns, getPlatform, getRebates } from "@/lib/api";
 import { BUDGET_ROW_LABELS, budgetLine } from "@/lib/budget";
 import { graduationFeeSol, pct } from "@/lib/fees";
@@ -10,6 +10,10 @@ import { formatDuration, formatUnits, formatUtc, SOL_DECIMALS } from "@/lib/form
 import { ladderLine, poolBpsAt, TIER_NAMES } from "@/lib/ladder";
 import { isUtcWeek } from "@/lib/rebates";
 import { JUPITER_REFERRAL, JUPITER_REFERRAL_FEE_BPS, JUPITER_REFERRAL_KEEP_BPS } from "@/lib/jupiterReferral";
+import { CHAIN_NAMES, evmChainsOf } from "@/lib/chains";
+import { visitorChains } from "@/lib/visitorChains";
+import { OWN_POOL_SENTENCES } from "@/components/EvmCoinCards";
+import { UnauditedStatement } from "@/components/UnauditedStatement";
 import styles from "./page.module.css";
 
 export const metadata: Metadata = {
@@ -35,7 +39,12 @@ const burnShares = (() => {
 })();
 
 export default async function FeesPage() {
-  const [platform, burns, rebates] = await Promise.all([getPlatform(), getBurns().catch(() => null), getRebates().catch(() => null)]);
+  // The chains this visitor is shown: each EVM chain among them has its own section, its figures read from its contracts (#256).
+  const chains = await visitorChains();
+  const [platform, burns, rebates] = await Promise.all([getPlatform(chains), getBurns().catch(() => null), getRebates().catch(() => null)]);
+  const evmFees = evmChainsOf(chains).map(
+    (chain): EvmChainFees => platform.evm.find((e) => e.chain === chain) ?? { chain, name: CHAIN_NAMES[chain], figures: null, error: null },
+  );
   const now = new Date().toISOString();
   const graduationFee = graduationFeeSol(platform);
   const raydiumKeeps = (platform.poolCreatorFeeBps * platform.poolCreatorFeeShareBps) / 10_000;
@@ -297,6 +306,8 @@ export default async function FeesPage() {
         </table>
       </section>
 
+      {evmFees.map((fees) => <EvmChainFeesCard key={fees.chain} fees={fees} />)}
+
       <section id="creator-ladder" className={`card ${styles.card}`} aria-labelledby="ladder-title">
         <h2 id="ladder-title" className={`t-h3 ${styles.cardTitle}`}>What a Creator earns: the Creator Ladder</h2>
         <p className={styles.words}>
@@ -376,5 +387,74 @@ export default async function FeesPage() {
         </p>
       </section>
     </div>
+  );
+}
+
+/** A list of rates in words: "1%, 2% or 5%". */
+const rates = (bps: readonly number[]) => {
+  const words = bps.map((b) => pct(b));
+  return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
+};
+
+/**
+ * One EVM chain's fees (#256, story 38, ADR 0027), each figure read from that chain's contracts by `GET /v1/platform`:
+ * the Platform Fee for a coin's life, no Graduation Fee, the Referrer Fee's cap, the taxes a Creator may choose, the
+ * Opening Fee, Uniswap's protocol fee, where the fee and the tax are taken, and the unaudited statement. A chain whose
+ * figures could not be read shows its name and says so, and no figure at all.
+ */
+function EvmChainFeesCard({ fees }: { fees: EvmChainFees }) {
+  const f = fees.figures;
+  const titleId = `fees-${fees.chain}-title`;
+  if (!f)
+    return (
+      <section className={`card ${styles.card}`} aria-labelledby={titleId} data-evm-fees={fees.chain}>
+        <h2 id={titleId} className={`t-h3 ${styles.cardTitle}`}>On {fees.name}</h2>
+        <p className={styles.words}>
+          {fees.name}&apos;s fees are read from its contracts as this page is opened, and they could not be read just now. Reload the page in a
+          moment to see them.
+        </p>
+      </section>
+    );
+  const cap = f.referrerFeeCapBps;
+  const protocol = f.protocolFee.maxPips === 0
+    ? "0 on every Stoker pool now."
+    : `Up to ${pct(f.protocolFee.maxPips / 100)} of a trade, on ${f.protocolFee.withFee.toLocaleString("en-US")} of ${f.protocolFee.pools.toLocaleString("en-US")} Stoker pools now.`;
+  const rows: { fee: string; amount: string; words: string }[] = [
+    { fee: "Platform Fee", amount: `${pct(f.platformFeeBps)} of every trade`, words: "Taken in the Quote Asset on every trade in the coin's own pool, at this one rate for the coin's whole life. The Creator's share of it is theirs as a Credit by the coin's Creator Tier." },
+    { fee: "Graduation Fee", amount: "No Graduation Fee", words: "Nothing is taken when a coin graduates on this chain: it keeps trading in the pool it launched with." },
+    {
+      fee: "Referrer Fee",
+      amount: cap === null ? "None listed yet" : cap.min === cap.max ? `Up to ${pct(cap.max)} of a trade` : `${pct(cap.min)} to ${pct(cap.max)} of a trade at most, set per Quote Asset`,
+      words: "Added on top of a trade by the front-end that brought it, never more than its Quote Asset's Listing allows, and recorded as a Credit to the address the trade names.",
+    },
+    { fee: "Reward Tax and Stoke Tax", amount: `${rates(f.taxRatesBps)} of every trade`, words: "Only on a coin whose Creator chose one at launch, at that rate for good: taken in the Quote Asset on every trade in the coin's own pool and sent to the Tax Vault." },
+    {
+      fee: "Opening Fee",
+      amount: `${pct(f.openingFee.startBps)} at a Launch's first second, falling to nothing over ${f.openingFee.seconds.toLocaleString("en-US")} seconds`,
+      words: "Every buy's fees together start at this and fall each second; all of the Opening Fee becomes the coin's Support Liquidity, and the Creator's First Buy never pays it.",
+    },
+    { fee: "Uniswap's protocol fee", amount: protocol, words: "Uniswap's own fee on a pool, set and kept by Uniswap, never ours; every quote on the site includes it." },
+  ];
+  return (
+    <section className={`card ${styles.card}`} aria-labelledby={titleId} data-evm-fees={fees.chain}>
+      <h2 id={titleId} className={`t-h3 ${styles.cardTitle}`}>On {fees.name}</h2>
+      <p className={styles.words}>
+        A coin on {fees.name} trades in its own Uniswap v4 pool for its whole life. These figures are read from {fees.name}&apos;s contracts, as of{" "}
+        <time dateTime={f.readAt}>{formatUtc(f.readAt)}</time>.
+      </p>
+      <ul className={styles.uses} aria-label={`Fees on ${fees.name}`}>
+        {rows.map((r) => (
+          <li key={r.fee} data-fee={r.fee}>
+            <span>{r.fee}</span>
+            <span>
+              <span className={`mono ${styles.feeAmount}`}>{r.amount}</span>
+              <span className={styles.feeNote}>{r.words}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className={styles.words}>{OWN_POOL_SENTENCES}</p>
+      <UnauditedStatement chain={fees.name} source={f.source} />
+    </section>
   );
 }

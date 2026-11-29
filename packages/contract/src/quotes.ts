@@ -38,6 +38,9 @@ export type QuoteIssuer = z.infer<typeof QuoteIssuer>;
 export const QUOTE_LABEL_KINDS = [
   "freeze", "permanent_delegate", "pausable", "transfer_hook", "default_frozen", "transfer_fee", "scaled_balance", "interest_bearing",
   "unverified", "low_liquidity",
+  // On an EVM chain (#256, ADR 0028): the issuer's power to block addresses, burn from any address or rewrite the
+  // contract, and an asset whose issuer's powers were never read.
+  "blocklist", "issuer_burn", "upgradeable", "unchecked",
 ] as const;
 export const QuoteLabelKind = z.enum(QUOTE_LABEL_KINDS);
 export type QuoteLabelKind = z.infer<typeof QuoteLabelKind>;

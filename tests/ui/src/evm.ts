@@ -6,7 +6,7 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { createPublicClient, createTestClient, createWalletClient, erc20Abi, http, parseAbi, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { ChainList, EvmLaunchOptions, EvmTradeQuote, EvmTransactionReport, LaunchSummary, PreparedEvmLaunch } from "@launchpad/contract";
+import { ChainList, EvmLaunchOptions, EvmTradeQuote, EvmTransactionReport, LaunchSummary, PreparedEvmLaunch, PreparedEvmTrade } from "@launchpad/contract";
 import { QUOTE_CANDIDATES, type EvmStackEnv } from "@launchpad/stack";
 import { coinImage, stackEnv } from "./fixtures";
 import { installEvmTestWallet, type EvmTestWallet, type EvmTestWalletOptions } from "./evmWallet";
@@ -49,7 +49,7 @@ export function evmStack(): EvmStackEnv {
   return evm;
 }
 
-function clients() {
+export function clients() {
   const e = evmStack();
   const chain = { id: e.chainId, name: "Fork", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [e.rpcUrl] } } };
   // A fork under a loaded Mac can take more than viem's 10 seconds.
@@ -180,7 +180,10 @@ export type EvmCoin = { coin: Address; pool: Hex; hash: Hex; symbol: string; nam
  * a launch reads dozens of the PoolManager's storage words from the remote chain while it executes, and the simulation
  * leaves them in the fork's cache, so the launch itself returns within its block's own second.
  */
-export async function launchEvmViaApi(creator: EvmKey, fields: { name: string; symbol: string; quote?: Address; firstBuy?: bigint; atSecond?: number }): Promise<EvmCoin> {
+export async function launchEvmViaApi(
+  creator: EvmKey,
+  fields: { name: string; symbol: string; quote?: Address; firstBuy?: bigint; atSecond?: number; lock?: { bps: number; cliffSeconds: number; unlockSeconds: number } },
+): Promise<EvmCoin> {
   const e = evmStack();
   const { pub, anvil, wallet } = clients();
   const quote = fields.quote ?? NATIVE;
@@ -188,6 +191,8 @@ export async function launchEvmViaApi(creator: EvmKey, fields: { name: string; s
     const body = new FormData();
     const text: Record<string, string> = { chain: e.chain, creator: creator.address, quote, name: fields.name, symbol: fields.symbol, ...extra };
     if (fields.firstBuy) text.firstBuy = fields.firstBuy.toString();
+    // A Creator Lock (#256) as the launch form sends one.
+    if (fields.lock) Object.assign(text, { lockBps: String(fields.lock.bps), lockCliffSeconds: String(fields.lock.cliffSeconds), lockUnlockSeconds: String(fields.lock.unlockSeconds) });
     for (const [k, v] of Object.entries(text)) body.set(k, v);
     if (!extra.salt) body.set("image", new Blob([new Uint8Array(coinImage(fields.symbol))], { type: "image/png" }), "coin.png");
     return body;
@@ -258,4 +263,37 @@ export async function launchedAtOf(coin: string) {
   const launch = await launchOf(coin);
   const receipt = await pub.getTransactionReceipt({ hash: launch.createdSignature as Hex });
   return (await pub.getBlock({ blockNumber: receipt.blockNumber })).timestamp;
+}
+
+/**
+ * Moves the fork's clock forward and makes a block there, as time passing on the chain would (#256): a Graduation Hold's
+ * hour, a Creator Lock's cliff. Only `evmSite.spec.ts` moves it, after every flow and shot that reads a Launch's own
+ * seconds, and the spec files run one after another.
+ */
+export async function warpFork(seconds: number) {
+  await clients().anvil.increaseTime({ seconds });
+  await clients().anvil.mine({ blocks: 1 });
+}
+
+/** Runs the API's Indexer once, after making the finality depth's blocks, as its cron does a minute later. */
+export async function runEvmIndexer() {
+  await clients().anvil.mine({ blocks: await finalityDepth() });
+  await api("/v1/operator/jobs/indexer", { method: "POST", headers: { authorization: `Bearer ${stackEnv().operatorToken}` } });
+}
+
+/** A buy of a coin in the native asset through the API, sent exactly as prepared, as any client's wallet would; answers the receipt. */
+export async function buyViaApi(trader: EvmKey, coin: string, wei: bigint) {
+  const { pub, wallet } = clients();
+  const prepared = PreparedEvmTrade.parse(
+    await api("/v1/trades/prepare", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mint: coin, trader: trader.address, side: "buy", amount: wei.toString(), slippageBps: 5_000 }),
+    }),
+  );
+  if (prepared.step !== "trade" || !prepared.transaction) throw new Error(`a native buy was answered with the step ${prepared.step}`);
+  const tx = prepared.transaction;
+  const hash = await wallet(trader.key).sendTransaction({ to: tx.to as Address, data: tx.data as Hex, value: BigInt(tx.value), gas: BigInt(tx.gas) });
+  const receipt = await pub.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") throw new Error(`the buy of ${coin} reverted: ${hash}`);
+  return receipt;
 }

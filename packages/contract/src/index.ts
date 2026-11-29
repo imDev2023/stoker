@@ -6,6 +6,7 @@ import { Chain, ChainAddress, PoolRef } from "./chains";
 import { EvmAddress, EvmChain, EvmHash, EvmSignature } from "./evm";
 import { GraduationTarget, QuoteRef } from "./quotes";
 import { CurveProgress, Graduation, SolRouteSource } from "./trades";
+import { EvmChainFees } from "./evmSite";
 import { CreatorEarningsDestination, CreatorLockTerms, LaunchModeFields, LaunchModesSummary, LiquidityTax, RewardTax } from "./launchModes";
 
 /** The public API contract, shared by the API (which validates with it) and every client, including our web app. */
@@ -29,6 +30,7 @@ export * from "./marks";
 export * from "./creatorLock";
 export * from "./chains";
 export * from "./evm";
+export * from "./evmSite";
 export * from "./evmRewards";
 
 /** The runtime's own URL (a Worker's, Node's and a browser's are one standard); this package's `lib` names no runtime. */
@@ -371,6 +373,11 @@ export const PlatformInfo = z.object({
   solRoute: SolRouteSource.nullable(),
   /** How much less of the Quote Asset than the price gives such a swap may deliver before the buy fails, in basis points: the route's slippage limit, fixed. */
   solRouteToleranceBps: z.number().int(),
+  /**
+   * Each EVM chain's fee figures, read from its contracts (#256, story 38): every EVM chain this API reads, or those
+   * `?chains=` names; empty where it reads none, as Solana's deployments do.
+   */
+  evm: z.array(EvmChainFees).default([]),
 });
 export type PlatformInfo = z.infer<typeof PlatformInfo>;
 

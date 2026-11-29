@@ -118,6 +118,12 @@
   white-space: nowrap;
 }
 
+/* The coin's chain in plain text, where the site shows more than one chain (#256). */
+.chain {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
 /* The headline: the market cap in the figure face, named under it. */
 .cap {
   display: flex;
