@@ -404,7 +404,7 @@ contract DistributorInvariantTest is Test {
         keys.acceptKey(StokerKeys.Role.RoundKey);
         mock = new MockQuote();
         address vault = makeAddr("taxVault");
-        d = new Distributor(keys, vault);
+        d = new Distributor(keys, vault, 24 hours);
         handler = new DistributorHandler(d, vault, keys, mock, roundKey, admin);
         // Every run starts with a round in each asset already past its delay, so each run pays claims, and
         // one more still inside it.
@@ -412,7 +412,7 @@ contract DistributorInvariantTest is Test {
         handler.deposit(0, 1, 1e20);
         handler.postRound(0, 0, type(uint256).max, 1);
         handler.postRound(0, 1, type(uint256).max, 2);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(block.timestamp + d.ROUND_DELAY());
         handler.postRound(0, 0, type(uint256).max, 3);
         targetContract(address(handler));
     }
@@ -431,6 +431,28 @@ contract DistributorInvariantTest is Test {
             }
             uint256 held = asset.isAddressZero() ? address(d).balance : mock.balanceOf(address(d));
             assertEq(held, sum, "the pots are what it holds");
+        }
+    }
+
+    /// What a pot has free for a new root is the pot less what its live rounds still hold of it: every round
+    /// that is not cancelled keeps its total less what it has paid, and nothing else is held back. A post
+    /// takes exactly its total, a cancel frees exactly what its round had reserved, and a payment, a refused
+    /// payment put back and a deposit each leave the rest as it was. No other property here reads what a pot
+    /// has free: a cancel that freed nothing passed all nine (the main session's read of PR #285).
+    function invariant_whatAPotHasFreeIsThePotLessItsLiveRounds() public view {
+        for (uint256 a; a < 2; a++) {
+            for (uint256 c; c < 2; c++) {
+                address coin = handler.coins(c);
+                Currency asset = handler.assets(a);
+                uint256 held;
+                uint256 rounds = d.roundCount();
+                for (uint256 id = 1; id <= rounds; id++) {
+                    Distributor.Round memory r = d.roundOf(id);
+                    if (r.cancelled || r.coin != coin || Currency.unwrap(r.asset) != Currency.unwrap(asset)) continue;
+                    held += r.total - r.paid;
+                }
+                assertEq(d.availableOf(coin, asset) + held, d.potOf(coin, asset), "what a pot has free");
+            }
         }
     }
 

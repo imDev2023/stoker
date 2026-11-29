@@ -18,13 +18,14 @@ contract ForkDistributorTest is ForkDistributorBase {
     address internal alice = makeAddr("alice");
     address internal keeper = makeAddr("keeper");
 
-    /// A claim against a root posted less than 24 hours ago reverts, and the same claim succeeds after it.
+    /// A claim against a root posted less than the Round Delay ago (24 hours, as on a live chain) reverts, and
+    /// the same claim succeeds after it.
     function test_fork_aClaimInsideTheDelayReverts_andSucceedsAfter() public {
         _fund(coinA, NVDA_ASSET, 5 ether);
         (address[] memory h, uint256[] memory a) = _single(alice, 5 ether);
         Built memory b = _post(coinA, NVDA_ASSET, h, a);
         uint256 payableAt = _payableAt(b.round);
-        assertEq(payableAt, block.timestamp + 24 hours);
+        assertEq(payableAt, block.timestamp + ROUND_DELAY);
 
         vm.warp(payableAt - 1);
         vm.prank(keeper);

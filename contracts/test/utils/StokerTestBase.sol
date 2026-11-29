@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
@@ -325,6 +326,24 @@ abstract contract StokerTestBase is Test {
             }),
             PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
             hookData
+        );
+    }
+
+    /// The error a hook's refusal arrives as, wrapped by the PoolManager.
+    function _hookError(bytes4 callback, bytes memory reason) internal view returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            address(hook),
+            callback,
+            reason,
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
+    }
+
+    /// The hook's refusal of a removal, by name: what a test of the lock expects, never any revert at all.
+    function _removalRefused() internal view returns (bytes memory) {
+        return _hookError(
+            IHooks.beforeRemoveLiquidity.selector, abi.encodeWithSelector(StokerHook.SeedPositionLocked.selector)
         );
     }
 

@@ -29,6 +29,9 @@ const ARTIFACTS = [
   { name: "BurnDestination", deploy: true },
   { name: "HoldersDestination", deploy: true },
   { name: "LiquidityDestination", deploy: true },
+  // A Creator Lock (#251): the ABI an integrator needs for a Creator's claim. The stack deploys none, the factory
+  // does, so it carries no bytecode.
+  { name: "StokerCreatorLock" },
   { name: "IPoolManager" },
   { name: "IERC20Metadata" },
 ];

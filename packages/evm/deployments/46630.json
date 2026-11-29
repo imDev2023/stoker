@@ -1,0 +1,93 @@
+{
+  "chain": "robinhood-testnet",
+  "chainId": 46630,
+  "name": "Robinhood Chain Testnet",
+  "explorer": "https://explorer.testnet.chain.robinhood.com",
+  "deployedAt": "2026-11-28T22:12:52Z",
+  "commit": "67a97384c14b3254930a75f2e2cc7b97faf66037",
+  "poolManager": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+  "admin": "0x93f7C249EDD7870ED7C8ca0a1A48dFb98e9EfaAA",
+  "deployer": "0x2f9f677B27C35A052EEd56b584D356f6C8C21d74",
+  "fromBlock": 158948001,
+  "contracts": {
+    "burnDestination": "0x937e7A966A1200368eaCB562d05f6588c156E037",
+    "distributor": "0x309289C333dDFcCF27584D9cc08AA29fA63e0062",
+    "factory": "0x4376741dC70084Bc9c22936C73fE8c44c0136C2f",
+    "holdersDestination": "0xd8CC5fCf525b2b33082C9F6a9B5DA578986A9a99",
+    "hook": "0x57E6071f6646d617E2e2B29BdBd5d78b284d2AEc",
+    "keys": "0x878Af4E1FB407Dc96CeF4E194FDbe4B08B96FBc0",
+    "liquidityDestination": "0xf7B3016619353bF59E532eDcAacA16ed4D512760",
+    "registry": "0x5336a1De559AD7e7A16730BCC2624265c5eB1043",
+    "taxVault": "0x652C63cAAAE8D39dd2B8463864C82Bd55fd52607"
+  },
+  "transactions": {
+    "burnDestination": {
+      "transaction": "0x164c19cd2b7fd4559a57c662f2ac2c915a21eeeb4bfb826c1379a17642a1d0f9",
+      "block": 158948042
+    },
+    "distributor": {
+      "transaction": "0x04d70d57d16f8ae929bc196e8616d3a7cc3538a7fdef827a2d2dcb195fc1af3b",
+      "block": 158948021
+    },
+    "factory": {
+      "transaction": "0x870afff308209e9e12008b8e0e0beb4ee0217a3872068a3e5682b6438992f260",
+      "block": 158948034
+    },
+    "holdersDestination": {
+      "transaction": "0x23390043e7c7ee1e036f7a718f76cab49d7123090ee14e0f6e518af7bab6f70e",
+      "block": 158948061
+    },
+    "hook": {
+      "transaction": "0x870afff308209e9e12008b8e0e0beb4ee0217a3872068a3e5682b6438992f260",
+      "block": 158948034
+    },
+    "keys": {
+      "transaction": "0xfbb1e7eafe3b51f5463e911d822431f85e52580c1687fabd62f8b6b525b59301",
+      "block": 158948001
+    },
+    "liquidityDestination": {
+      "transaction": "0x39eeeb0eea9394ffe3a5f068c449de0a6149c6d69acacb0c862b82db5696731c",
+      "block": 158948050
+    },
+    "registry": {
+      "transaction": "0xf6ca92780936cbf220e74b39a36b52f59c705a6e4c633f8536b6f696293cf333",
+      "block": 158948012
+    },
+    "taxVault": {
+      "transaction": "0x97c643121a7986e757d4009c65e78c96dd5e31e18d8f63edba49460535333d94",
+      "block": 158948028
+    }
+  },
+  "hookSalt": "0x000000000000000000000000000000000000000000000000000000000000d3a1",
+  "settings": {
+    "tickSpacing": 200,
+    "platformFeeBps": 100,
+    "creatorShareBps": 5000,
+    "secondTierShareBps": 6000,
+    "topTierShareBps": 7000,
+    "openingFeeStartBps": 9900,
+    "openingFeeDuration": 20,
+    "pieceBps": 50,
+    "pieceInterval": 60,
+    "supportWidthSpacings": 10,
+    "referenceRiseTicksPerMinute": 2,
+    "referenceFallTicksPerMinute": 60000,
+    "buyBandTicks": 0,
+    "roundDelay": 300
+  },
+  "evmDeployment": {
+    "chain": "robinhood-testnet",
+    "factory": "0x4376741dC70084Bc9c22936C73fE8c44c0136C2f",
+    "hook": "0x57E6071f6646d617E2e2B29BdBd5d78b284d2AEc",
+    "registry": "0x5336a1De559AD7e7A16730BCC2624265c5eB1043",
+    "keys": "0x878Af4E1FB407Dc96CeF4E194FDbe4B08B96FBc0",
+    "taxVault": "0x652C63cAAAE8D39dd2B8463864C82Bd55fd52607",
+    "distributor": "0x309289C333dDFcCF27584D9cc08AA29fA63e0062",
+    "fromBlock": 158948001,
+    "destinations": {
+      "holders": "0xd8CC5fCf525b2b33082C9F6a9B5DA578986A9a99",
+      "burn": "0x937e7A966A1200368eaCB562d05f6588c156E037",
+      "liquidity": "0xf7B3016619353bF59E532eDcAacA16ed4D512760"
+    }
+  }
+}

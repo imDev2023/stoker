@@ -97,9 +97,10 @@ contract ForkLaunchTest is ForkBase {
             // From the factory's own address, given code that tries: the position's owner is refused too.
             uint256 snap = vm.snapshotState();
             vm.etch(address(factory), address(new SeedRemover(pm)).code);
-            vm.expectRevert();
+            // By name: the remover takes what a removal returns, so only the hook's refusal stops it.
+            vm.expectRevert(_removalRefused());
             SeedRemover(address(factory)).remove(key, lower, upper, int256(uint256(seed)));
-            vm.expectRevert();
+            vm.expectRevert(_removalRefused());
             SeedRemover(address(factory)).remove(key, lower, upper, 0);
             assertEq(pm.getPositionLiquidity(key.toId(), positionKey), seed, "seed untouched");
             vm.revertToState(snap);

@@ -16,6 +16,9 @@ import {Merkle} from "./Merkle.sol";
 abstract contract DistributorHelpers is StokerTestBase {
     Distributor internal distributor;
     address internal roundKey = makeAddr("roundKey");
+    /// The Round Delay the tests' Distributor is made with: a live chain's 24 hours (ADR 0029). It is a
+    /// setting of each deployment; `Distributor.t.sol` makes Distributors with others.
+    uint256 internal constant ROUND_DELAY = 24 hours;
 
     /// A round built off-chain: its holders, what each is owed, and each one's proof.
     struct Built {
@@ -32,7 +35,7 @@ abstract contract DistributorHelpers is StokerTestBase {
     /// The base deploys the Distributor in the stand-in's place, against its `StokerKeys`, for the Tax
     /// Vault's address it computed: the vault deployed next fixes this Distributor's address in turn.
     function _deployHoldersPart(address taxVault_) internal virtual override returns (IHoldersPart) {
-        distributor = new Distributor(keys, taxVault_);
+        distributor = new Distributor(keys, taxVault_, ROUND_DELAY);
         return distributor;
     }
 
