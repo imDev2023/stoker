@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { encodeAbiParameters, encodeFunctionData, erc20Abi, keccak256, numberToHex, parseAbiParameters, type Address, type Hex } from "viem";
 import { EvmRewardClaims, EvmRewardRound, EvmRewardRounds, type HoldingWeightStep } from "@launchpad/contract";
 import { distributorAbi, NATIVE } from "@launchpad/evm";
-import { startStack, type StackEnv } from "@launchpad/stack";
+import postgres from "postgres";
+import { freePort, startApi, startRpcStandIn, startStack, type StackEnv } from "@launchpad/stack";
 import { onStack } from "./client";
 import { balanceOf, clients, evm, evmWallet, launchCoin, ledgerOf, operatorAlerts, runApiJob, runIndexer, runKeeper, swapExactIn, type EvmLaunch } from "./evm";
 import { afterOpeningFee } from "./evm-trade-helpers";
@@ -254,4 +255,54 @@ describe.skipIf(!hasFork)("EVM chain: the Reward Engine with Round Roots, on a s
       expect((await roundDetail(second)).status).toBe("paid");
     });
   }, 900_000);
+
+  test("a coin's round waits while the Indexer has set aside a transaction naming it, and a root whose send never began is posted on the next run", async () => {
+    // The review of PR #301: a set-aside transaction lets the Indexer's cursor pass a transfer it never wrote, and a
+    // provider that failed while a root was simulated left its round `posting` with nothing sent, holding every round.
+    const standIn = await startRpcStandIn(own.env.evm!.rpcUrl, await freePort());
+    const port = await freePort();
+    const flaky = await startApi({ port, databaseUrl: own.env.databaseUrl, vars: { ...own.env.apiVars, PUBLIC_API_URL: `http://127.0.0.1:${port}`, ROBINHOOD_RPC_URL: standIn.url } });
+    const sql = postgres(own.env.databaseUrl, { max: 1 });
+    try {
+      await onStack(own.env, async () => {
+        const frank = await evmWallet(5n);
+        const l = await launchCoin(await evmWallet(), { reward: REWARD });
+        await afterOpeningFee([l]);
+        const { receipt } = await swapExactIn(frank, l, "buy", 8n * 10n ** 17n);
+        await runIndexer(own.env.apiUrl);
+        await runKeeper(own.env.apiUrl);
+        expect(await clients().public.readContract({ address: evm()!.distributor, abi: distributorAbi, functionName: "availableOf", args: [l.coin, NATIVE] })).toBeGreaterThan(0n);
+
+        // Frank's buy, written by the Indexer, stands for a transaction it set aside: the coin's check and round wait.
+        await sql`insert into indexer_failures (chain, factory, transaction, block, error, set_aside_at)
+          values ('robinhood', ${evm()!.factory}, ${receipt.transactionHash}, ${Number(receipt.blockNumber)}, 'set aside by the test', now())`;
+        const held = await engine();
+        expect(held.opened.find((o) => o.coin === l.coin)).toBeUndefined();
+        expect(held.checked.find((c) => c.coin === l.coin)).toBeUndefined();
+        expect(held.waits.join("\n")).toContain(`the Indexer could not write a transaction naming it at or below block`);
+        expect(await roundsOf(l.coin)).toEqual([]);
+        await sql`update indexer_failures set resolved_at = now() where transaction = ${receipt.transactionHash}`;
+
+        // The provider fails while the Round Root is simulated, through viem's own retries: the round is computed and
+        // nothing is sent. viem simulates a local account's call with `eth_fillTransaction` where the node has it.
+        const internal = { rpc: { code: -32603, message: "Internal error" } };
+        const faults = ["eth_fillTransaction", "eth_estimateGas"].map((method) => standIn.fail({ method, to: evm()!.distributor, fault: internal }));
+        const broken = await runApiJob("evm-rewards", flaky.url);
+        expect(broken.status).toBe("failed");
+        expect(faults.reduce((n, f) => n + f.answered(), 0)).toBeGreaterThan(0);
+        faults.forEach((f) => f.stop());
+        // The next run posts it, under the Distributor's next number, and the index reproduces it.
+        const next = (await runApiJob("evm-rewards", own.env.apiUrl)) as { status: string; error: string | null; summary: { chains: { posted: { coin: string; round: number }[] }[] } };
+        expect(next.status, next.error ?? "").toBe("succeeded");
+        const posted = next.summary.chains[0]!.posted.find((p) => p.coin === l.coin);
+        expect(posted, JSON.stringify(next.summary)).toBeDefined();
+        await runIndexer(own.env.apiUrl);
+        expect(await roundDetail(posted!.round)).toMatchObject({ coin: l.coin, status: "delay", verdict: "matches" });
+        expect((await roundsOf(l.coin)).map((r) => r.round)).toEqual([posted!.round]);
+      });
+    } finally {
+      await sql.end();
+      await Promise.all([flaky.stop(), standIn.stop()]);
+    }
+  }, 600_000);
 });

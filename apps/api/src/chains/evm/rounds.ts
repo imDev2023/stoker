@@ -9,10 +9,10 @@
 // one, so a round never counts part of a block. The Distributor numbers rounds one by one, so a root is sent only while
 // no other of ours is settling; one it refuses (another root took the number, or the pot moved) is marked `failed` and
 // its coin computed again on the next run, under the next number.
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { encodeFunctionData, parseEventLogs, type Address, type Hex, type PublicClient } from "viem";
 import { distributorAbi } from "@launchpad/evm";
-import { chainCursors, evmQuoteAssets, evmRoundClaims, evmRounds, type Db } from "@launchpad/db";
+import { chainCursors, evmJobTransactions, evmQuoteAssets, evmRoundClaims, evmRounds, indexerFailures, type Db } from "@launchpad/db";
 import type { HoldingWeightStep } from "@launchpad/contract";
 import type { Bindings, Config } from "../../env";
 import { allPrices, worthOn } from "../../fees/value";
@@ -52,18 +52,25 @@ async function rewardChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<EvmR
   const block = cursor.block;
   const at = new Date(Number((await client.getBlock({ blockNumber: BigInt(block) })).timestamp) * 1000);
   run.snapshot = { block, at: at.toISOString() };
-  run.checked = await runEvmHoldingChecks(db, c, cfg.holdingDaySeconds, block, at);
-  if (!c.roundKey) return { ...run, waits: [`no round key: the secret ${c.chain.toUpperCase()}_ROUND_KEY is not set, so no round is computed or posted`] };
+  const gaps = await unwrittenCoins(db, c, client, block);
+  const gapped = (mint: string) => gaps.all || gaps.coins.has(mint.toLowerCase());
+  if (gaps.all) run.waits.push(`the Indexer could not write a transaction at or below block ${block} whose receipt cannot be read now: every Holding Check and round waits for it`);
+  run.checked = await runEvmHoldingChecks(db, c, cfg.holdingDaySeconds, block, at, gapped);
+  if (!c.roundKey) return { ...run, waits: [...run.waits, `no round key: the secret ${c.chain.toUpperCase()}_ROUND_KEY is not set, so no round is computed or posted`] };
 
   const sender = new EvmSender(db, c, c.roundKey, "evm-rewards");
   for (const t of await sender.settle()) if (t.purpose === "root" && t.status !== "pending") await settlePost(db, c, client, t.subject, t.status, t.receipt?.logs);
-  const settling = await db.select({ id: evmRounds.id }).from(evmRounds).where(and(eq(evmRounds.chain, c.chain), eq(evmRounds.distributor, c.distributor), eq(evmRounds.status, "posting")));
-  if (settling.length) return { ...run, waits: [`${settling.length} Round Root${settling.length === 1 ? " is" : "s are"} still settling: the Distributor numbers rounds one by one`] };
+  const settling = await stillSettling(db, c, client);
+  if (settling) return { ...run, waits: [...run.waits, `${settling} Round Root${settling === 1 ? " is" : "s are"} still settling: the Distributor numbers rounds one by one`] };
 
   const rules = await rulesInForce(db, at);
   const prices = await allPrices(db);
   const least = keeperLeastOf(c, cfg);
   for (const coin of await roundCoins(db, c)) {
+    if (gapped(coin.mint)) {
+      if (!gaps.all) run.waits.push(`${coin.symbol}: the Indexer could not write a transaction naming it at or below block ${block}, so its Holding Check and rounds wait until it is written`);
+      continue;
+    }
     const sources: ("tax" | "earnings")[] = [...(coin.taxKind === "reward" ? ["tax" as const] : []), ...(coin.earnings === "holders" ? ["earnings" as const] : [])];
     for (const source of sources) {
       try {
@@ -88,6 +95,64 @@ async function rewardChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<EvmR
     }
   }
   return run;
+}
+
+/**
+ * The coins whose balances the index may lack at `block` (#279): those named by a transaction at or below it that the
+ * chain's Indexer could not write and has not written since, set aside or still being tried. The Indexer's cursor
+ * passes a transaction it has set aside, so a balance read there may miss a transfer: a round would weigh the wrong
+ * holders, and the recomputation of its root would read the same gap and agree with it. Their Holding Checks and
+ * rounds wait until it is written; a failed transaction whose receipt cannot be read now holds every coin.
+ */
+async function unwrittenCoins(db: Db, c: EvmChainConfig, client: PublicClient, block: number): Promise<{ all: boolean; coins: Set<string> }> {
+  const open = await db
+    .select({ hash: indexerFailures.transaction })
+    .from(indexerFailures)
+    .where(and(eq(indexerFailures.chain, c.chain), eq(indexerFailures.factory, c.factory), isNull(indexerFailures.resolvedAt), lte(indexerFailures.block, block)));
+  const coins = new Set<string>();
+  for (const f of open) {
+    const receipt = await client.getTransactionReceipt({ hash: f.hash as Hex }).catch(() => null);
+    if (!receipt) return { all: true, coins };
+    for (const l of receipt.logs) coins.add(l.address.toLowerCase());
+  }
+  return { all: false, coins };
+}
+
+/**
+ * How many Round Roots are still settling, once every round marked `posting` is brought in step with its transaction:
+ * one whose root was never recorded as sent (the provider failed while it was simulated or signed, or the run died
+ * first) goes back to `computed`, to be numbered and posted again; one whose transaction settled without the round
+ * hearing of it is settled from the transaction's record; one whose transaction is pending, or landed with a receipt
+ * that cannot be read now, still waits. Without this, a round left `posting` with nothing sent held the chain's
+ * rounds for good.
+ */
+async function stillSettling(db: Db, c: EvmChainConfig, client: PublicClient): Promise<number> {
+  const posting = await db.select({ id: evmRounds.id }).from(evmRounds).where(and(eq(evmRounds.chain, c.chain), eq(evmRounds.distributor, c.distributor), eq(evmRounds.status, "posting")));
+  let waiting = 0;
+  for (const r of posting) {
+    const [t] = await db
+      .select({ hash: evmJobTransactions.hash, status: evmJobTransactions.status })
+      .from(evmJobTransactions)
+      .where(and(eq(evmJobTransactions.chain, c.chain), eq(evmJobTransactions.purpose, "root"), eq(evmJobTransactions.subject, r.id)))
+      .orderBy(desc(evmJobTransactions.createdAt))
+      .limit(1);
+    if (!t) {
+      await db.update(evmRounds).set({ status: "computed", round: null, root: null }).where(and(eq(evmRounds.id, r.id), eq(evmRounds.status, "posting")));
+      continue;
+    }
+    if (t.status === "pending") {
+      waiting++;
+      continue;
+    }
+    if (t.status !== "landed") {
+      await settlePost(db, c, client, r.id, t.status);
+      continue;
+    }
+    const receipt = await client.getTransactionReceipt({ hash: t.hash as Hex }).catch(() => null);
+    if (receipt) await settlePost(db, c, client, r.id, "landed", receipt.logs);
+    else waiting++;
+  }
+  return waiting;
 }
 
 /** What the asset of a coin's round is, with its decimals: the coin or its Quote Asset. */

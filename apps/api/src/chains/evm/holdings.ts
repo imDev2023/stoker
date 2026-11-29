@@ -41,10 +41,10 @@ export const roundCoins = (db: Db, c: EvmChainConfig) =>
 
 /**
  * The Holding Checks due on the chain (ADR 0022): each coin that can have a round and has no check in the Holding Day of
- * `at` is checked at `block`, the last the chain's Indexer has read through, with `at` that block's time. The check row
- * and its lots are written in one transaction, so a day is checked once or not at all.
+ * `at` is checked at `block`, the last the chain's Indexer has read through, with `at` that block's time, unless `waits`
+ * holds it back. The check row and its lots are written in one transaction, so a day is checked once or not at all.
  */
-export async function runEvmHoldingChecks(db: Db, c: EvmChainConfig, daySeconds: number, block: number, at: Date) {
+export async function runEvmHoldingChecks(db: Db, c: EvmChainConfig, daySeconds: number, block: number, at: Date, waits: (mint: string) => boolean = () => false) {
   const day = holdingDay(at, daySeconds);
   const latest = db.select({ mint: holdingChecks.mint, day: sql<number>`max(${holdingChecks.day})`.as("latest_day") }).from(holdingChecks).groupBy(holdingChecks.mint).as("latest");
   const due = await db
@@ -56,6 +56,8 @@ export async function runEvmHoldingChecks(db: Db, c: EvmChainConfig, daySeconds:
     .limit(CHECKS_PER_RUN);
   const checked: { coin: string; wallets: number; opened: number; reduced: number; removed: number }[] = [];
   for (const { mint } of due) {
+    // A coin the index may be missing a transfer of at `block` is checked once it is written (`rounds.ts`).
+    if (waits(mint)) continue;
     const balances = await balancesAt(db, c, mint, block);
     const done = await db.transaction(async (tx) => {
       const [row] = await tx.insert(holdingChecks).values({ chain: c.chain, mint, day, slot: block, checkedAt: at, wallets: balances.size }).onConflictDoNothing().returning({ day: holdingChecks.day });
