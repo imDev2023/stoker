@@ -52,3 +52,16 @@ The research added three facts (`docs/evm/research/robinhood-chain.md`, `docs/ev
 - If the Guard is lost, rounds still pay after the delay, with nobody able to cancel one.
 - A Payout Asset of the coin means buys by a public call in capped pieces, so a round's pot fills over several calls; the round pays what the Distributor holds when the root is computed.
 - The invariants the Distributor is tested for: a round never pays more than its coin's tax, a holder is never paid twice for one round, nothing is paid inside the Round Delay, and a cancelled root pays nothing.
+
+## Note of 2026-11-28 (#251): the Round Delay is a deployment's setting, and 24 hours on every live chain
+
+- The Round Delay is 24 hours on every live chain: the owner's pick above, unchanged.
+- A testnet's deployment may be made with a shorter one, so a rehearsal does not wait a day (owner, 2026-11-28: "can we not wait 24hrs for testing. make it few minutes and then set it 24hrs when we will be actual close to launch").
+- So the delay is no longer a constant of the Distributor's source: each deployment fixes it in the Distributor's constructor, from `roundDelay` in its chain's settings file (`contracts/script/config/<chain>.json`), and nothing can change it afterwards, as before.
+  The constructor refuses a delay under one minute or over 30 days (the agent's bounds, the owner's to overrule): never none, and never a mistaken unit.
+- What keeps a live chain at 24 hours is the deployment's gate, not the contract.
+  A chain whose settings file says `"live": true` is held to the 86,400 seconds of `contracts/script/config/decided.json` whatever its own file says, and a set that would carry another is refused by name before a transaction is sent, and again against the chain afterwards.
+  A chain whose file does not say it is live is not held to it, and every run of the checks prints its delay.
+- Robinhood Chain's file says it is live and carries 86,400; its testnet's (46630) says it is not and carries 300, five minutes.
+- A deployment's delay is read from the chain, never assumed: the Distributor's `ROUND_DELAY()`, under its old name.
+  The Keeper, the Reward Engine and the site read it there (#255, #256); a figure of 24 hours written into any of them would be wrong on a testnet.

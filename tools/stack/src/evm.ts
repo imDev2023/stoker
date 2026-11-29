@@ -49,6 +49,13 @@ const REFERENCE_RISE = 2;
 const REFERENCE_FALL = 60_000;
 const BUY_BAND = 100;
 const REFERRER_FEE_CAP_BPS = 100;
+/**
+ * The Distributor's Round Delay in seconds (ADR 0029, #251): since 2026-11-28 a setting of each deployment, the third
+ * argument of the Distributor's constructor, which refuses one under a minute or over 30 days. The stack deploys a live
+ * chain's 24 hours, as the contract had it built in before; a slice whose tests wait a round out (#255) may deploy a
+ * shorter one here, as the testnet's file does (300), and reads the deployed figure from `ROUND_DELAY()` either way.
+ */
+export const ROUND_DELAY = 86_400n;
 /** The hook's permission bits (StokerHook.getHookPermissions, contracts/test/utils/StokerTestBase.sol's HOOK_FLAGS). */
 const HOOK_FLAGS = (1n << 13n) | (1n << 11n) | (1n << 9n) | (1n << 7n) | (1n << 6n) | (1n << 5n) | (1n << 3n) | (1n << 2n);
 const ALL_HOOK_MASK = (1n << 14n) - 1n;
@@ -165,7 +172,7 @@ export async function deployStoker(rpcUrl: string, { setClock = true }: { setClo
   // deployments will have: the Distributor for the vault's, the vault for the Distributor's and the factory's.
   const nonce = await pub.getTransactionCount({ address: admin.address, blockTag: "pending" });
   const [distributorAt, vaultAt, factoryAt] = [0, 1, 2].map((i) => getContractAddress({ from: admin.address, nonce: BigInt(nonce + i) }));
-  const distributor = (await deployed(await wallet.deployContract({ abi: distributorAbi, bytecode: distributorBytecode, args: [keys, vaultAt!] }))).contractAddress!;
+  const distributor = (await deployed(await wallet.deployContract({ abi: distributorAbi, bytecode: distributorBytecode, args: [keys, vaultAt!, ROUND_DELAY] }))).contractAddress!;
   const taxVault = (
     await deployed(await wallet.deployContract({ abi: taxVaultAbi, bytecode: taxVaultBytecode, args: [poolManager, factoryAt!, distributorAt!, PIECE_BPS, PIECE_INTERVAL, SUPPORT_WIDTH_SPACINGS, REFERENCE_RISE, REFERENCE_FALL, BUY_BAND] }))
   ).contractAddress!;

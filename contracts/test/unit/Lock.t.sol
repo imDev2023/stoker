@@ -40,9 +40,12 @@ contract LockTest is LocalBase {
         // whoever the position's owner is.
         (int24 lower, int24 upper) = factory.seedRange(key.toId());
         vm.etch(address(factory), address(new SeedRemover(pm)).code);
-        vm.expectRevert();
+        // By name: the remover takes what a removal returns, so only the hook's refusal stops it.
+        vm.expectRevert(_removalRefused());
         SeedRemover(address(factory)).remove(key, lower, upper, int256(uint256(seed)));
-        vm.expectRevert();
+        vm.expectRevert(_removalRefused());
+        SeedRemover(address(factory)).remove(key, lower, upper, 1);
+        vm.expectRevert(_removalRefused());
         SeedRemover(address(factory)).remove(key, lower, upper, 0); // a zero "poke" is a removal to v4
         assertEq(
             pm.getPositionLiquidity(key.toId(), Position.calculatePositionKey(address(factory), lower, upper, 0)),
@@ -56,7 +59,7 @@ contract LockTest is LocalBase {
         address[3] memory who = [creator, stranger, platform];
         for (uint256 i; i < who.length; i++) {
             vm.prank(who[i]);
-            vm.expectRevert();
+            vm.expectRevert(_removalRefused());
             lpRouter.modifyLiquidity(key, ModifyLiquidityParams(lower, upper, -int256(uint256(seed)), 0), "");
         }
         assertEq(_seedLiquidity(key), seed);
