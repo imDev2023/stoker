@@ -4,7 +4,7 @@
 import { createWalletClient, http, keccak256, parseAbi, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { EvmRewardClaims, PreparedEvmTrade } from "@launchpad/contract";
-import { expect, expectHydrated, stackEnv, test } from "./fixtures";
+import { expect, expectHydrated, SCHEME_COOKIE, stackEnv, test } from "./fixtures";
 import { afterOpeningFee, evmStack, fundedEvmKey, hasEvm, mineBlocks, showPreviewChains } from "./evm";
 
 test.skip(() => !hasEvm(), "the stack has no EVM fork: ROBINHOOD_RPC_URL is not set");
@@ -71,4 +71,19 @@ test("an EVM holder's rewards page shows a round in its Round Delay with the tim
   const raw = BigInt(claim.amount);
   const fraction = (raw % 10n ** 18n).toString().padStart(18, "0").slice(0, 4).replace(/0+$/, "");
   await expect(row).toContainText(`${(raw / 10n ** 18n).toLocaleString("en-US")}${fraction ? `.${fraction}` : ""} ETH`);
+
+  // The page at 1440 and 390, light and dark, for a PR's review, when asked for: no baseline, since the round's figures
+  // and times are the run's own.
+  const shots = process.env.REVIEW_SHOTS;
+  if (shots) {
+    for (const [name, width, height] of [["desktop", 1440, 900], ["phone", 390, 844]] as const) {
+      for (const scheme of ["light", "dark"] as const) {
+        await page.setViewportSize({ width, height });
+        await context.addCookies([{ name: SCHEME_COOKIE, value: scheme, url: baseURL! }]);
+        await page.reload();
+        await expectHydrated(page);
+        await page.screenshot({ path: `${shots}/rewards-evm-${name}-${scheme}.png`, fullPage: true });
+      }
+    }
+  }
 });
