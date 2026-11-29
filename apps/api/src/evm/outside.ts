@@ -105,17 +105,38 @@ export async function lookOutside(db: Db, c: EvmChainConfig): Promise<OutsideRun
       throw e;
     }
     ranges++;
-    const pools: (typeof evmOutsidePools.$inferInsert)[] = [];
+    // The range's swaps are asked for before anything of it is written, so a provider that throttles or refuses the
+    // range here leaves it whole for the next ask, as the creations' ask does.
+    const pending = new Map(known);
+    const fresh: (typeof evmOutsidePools.$inferInsert)[] = [];
     for (const log of created) {
       const found = createdPool(log, coins, ownPools, c);
-      if (!found || known.has(found.pool.toLowerCase())) continue;
-      known.set(found.pool.toLowerCase(), { venue: found.venue, coin: found.coin, coinIsCurrency0: found.coinIsCurrency0 });
-      pools.push({ chain: c.chain, ...found, createdBlock: Number(log.blockNumber), createdTransaction: log.transactionHash! });
+      if (!found || pending.has(found.pool.toLowerCase())) continue;
+      pending.set(found.pool.toLowerCase(), { venue: found.venue, coin: found.coin, coinIsCurrency0: found.coinIsCurrency0 });
+      fresh.push({ chain: c.chain, ...found, createdBlock: Number(log.blockNumber), createdTransaction: log.transactionHash! });
+    }
+    let swaps: Log[];
+    try {
+      swaps = await outsideSwaps(client, c, pending, start, end);
+    } catch (e) {
+      if (isRateLimited(e)) {
+        run.stopped = "rate limit";
+        break;
+      }
+      if (range > 1 && isRangeRefused(e)) {
+        range = Math.max(1, Math.floor(range / 2));
+        continue;
+      }
+      throw e;
+    }
+    const pools: (typeof evmOutsidePools.$inferInsert)[] = [];
+    for (const p of fresh) {
+      known.set(p.pool.toLowerCase(), pending.get(p.pool.toLowerCase())!);
+      pools.push(p);
     }
     if (pools.length) await db.insert(evmOutsidePools).values(pools).onConflictDoNothing();
     run.pools += pools.length;
 
-    const swaps = await outsideSwaps(client, c, known, start, end);
     const rows: (typeof evmOutsideTrades.$inferInsert)[] = [];
     for (const log of swaps) {
       const id = (log.address.toLowerCase() === poolManager.toLowerCase() ? log.topics[1]! : log.address).toLowerCase();

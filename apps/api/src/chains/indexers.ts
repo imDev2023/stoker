@@ -87,7 +87,9 @@ function evmIndexer(c: EvmChainConfig): Indexer {
         const run = await indexEvmChain(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
         // Not on a run the provider throttled: the look would only press it harder, and the next run catches up.
         if (run.rateLimited) return run;
-        const outside = await lookOutside(db, c).catch((e: unknown) => Promise.reject(withoutRpcUrl(e, c)));
+        // The look is not the Indexer's work: a provider's failure in it is said in the run's summary, and the run that
+        // wrote the chain's coins and trades stands (the review of PR #307); the next run's look starts from its own cursor.
+        const outside = await lookOutside(db, c).catch((e: unknown) => ({ error: withoutRpcUrl(e, c).message.split("\n")[0]! }));
         return Object.assign(run, { outside });
       },
       async status(db) {
