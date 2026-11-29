@@ -4,7 +4,7 @@ import {
   PreparedFeeChange, PreparedLaunch, PreparedTrade, QuoteAsset, QuoteAssetList, Revenue, RewardRoundDetail, RewardRulesPage, TradeList,
   RebatesPage, Region, RegionGatesView, TradeQuote, WalletHolding, WalletRebates, WalletRewards,
   ChainList, EvmChainContracts, EvmContractsList, EvmCreatorEarnings, EvmCreatorLockStatus, EvmGraduationHold, EvmOutsideTrading, EvmQuoteAsset, EvmQuoteAssetList,
-  PreparedEvmCreatorLockClaim, EvmLaunchOptions, EvmLaunchQuote, EvmTradeQuote, EvmTransactionReport, EvmWalletBalances, LaunchRefusal, PreparedEvmLaunch, PreparedEvmTrade,
+  PreparedEvmCreatorLockClaim, EvmLaunchOptions, EvmLaunchQuote, EvmRewardClaims, EvmTradeQuote, EvmTransactionReport, EvmWalletBalances, LaunchRefusal, PreparedEvmLaunch, PreparedEvmTrade,
   type AnnounceFeeChange, type CandleInterval, type Chain, type EvmChain, type MarkQuery, type CreateApiKey, type CurveStatus, type LaunchField, type LaunchSort,
   type PrepareEvmTradeRequest, type PrepareTradeRequest, type QuoteCategory, type QuoteIssuer, type RegionGates, type TaxKind, type TradeQuoteQuery, type TradeSide,
 } from "@launchpad/contract";
@@ -276,6 +276,13 @@ export async function getRewardRound(id: string): Promise<RewardRoundDetail | nu
 }
 
 /** A wallet's Holder Rewards across every Reward Launch; null if the address isn't a valid wallet address. */
+/** A wallet's claims on an EVM chain's Reward Rounds (#255), each with the transaction that makes it; null for an address the API refuses. */
+export async function getEvmRewardClaims(chain: string, wallet: string): Promise<EvmRewardClaims | null> {
+  const res = await apiFetch(`${API_URL}/v1/chains/${encodeURIComponent(chain)}/rewards/claims/${encodeURIComponent(wallet)}`, { cache: "no-store" });
+  if (res.status === 400 || res.status === 404) return null;
+  return read(res, EvmRewardClaims);
+}
+
 export async function getWalletRewards(wallet: string): Promise<WalletRewards | null> {
   const res = await apiFetch(`${API_URL}/v1/wallets/${encodeURIComponent(wallet)}/rewards`, { cache: "no-store" });
   if (res.status === 400) return null;

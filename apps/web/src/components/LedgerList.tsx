@@ -41,13 +41,15 @@ const KIND: Record<LedgerKind, string> = {
   funded_burn: "Given Quote Asset bought back and burned",
   funded_liquidity: "Given Quote Asset added as Support Liquidity",
   burn_carry: "Burn budget carried to Solana",
+  reward_claim: "Holder Reward paid to a holder",
+  dividend_claim: "Holder Dividend paid to a holder",
 };
 
 /** Entries that move revenue out of the operations wallet rather than into it. */
 const OUT = new Set<LedgerKind>(["sweep", "creator_forward", "holder_dividend", "arweave_top_up", "metadata_upload", "rebate", "creator_credit", "referrer_fee"]);
 
 /** An EVM chain's entries that were never platform revenue (#254): a coin's own tax and earnings, at work for that coin. */
-const NEITHER = new Set<LedgerKind>(["support_liquidity", "earnings_applied", "burn_funded", "support_funded", "funded_burn", "funded_liquidity", "burn_carry"]);
+const NEITHER = new Set<LedgerKind>(["support_liquidity", "earnings_applied", "burn_funded", "support_funded", "funded_burn", "funded_liquidity", "burn_carry", "reward_claim", "dividend_claim"]);
 
 /**
  * A buyback that names its coin on both entries: a Creator's (ADR 0011), which burns what it buys or adds it to the

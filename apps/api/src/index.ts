@@ -29,6 +29,8 @@ import { runKeeper } from "./chains/evm/keeper";
 import { runEvmLadder } from "./chains/evm/ladder";
 import { runEvmQuotes } from "./chains/evm/prices";
 import { runEvmRebates } from "./chains/evm/rebates";
+import { runEvmRewards } from "./chains/evm/rounds";
+import { evmRewardRoutes } from "./routes/evmRewards";
 import { operatorEvmRoutes } from "./routes/evm";
 import { evmChains, withoutRpcUrl } from "./chains/evm/config";
 import { openFailures, replayEvmChain, ReplayRefused } from "./chains/evm/indexer";
@@ -292,6 +294,7 @@ app.route("/v1", chainRoutes);
 app.route("/v1", evmLaunchRoutes);
 app.route("/v1", evmTradeRoutes);
 app.route("/v1", evmSiteRoutes);
+app.route("/v1", evmRewardRoutes);
 app.route("/v1", launchRoutes);
 app.route("/v1", launchModeRoutes);
 app.route("/v1", copyRoutes);
@@ -398,6 +401,7 @@ app.post("/v1/operator/jobs/indexer", (c) => manualJob(c, "indexer", () => runIn
 app.post("/v1/operator/jobs/keeper", (c) => manualJob(c, "keeper", () => runKeeper(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-ladder", (c) => manualJob(c, "evm-ladder", () => runEvmLadder(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-rebates", (c) => manualJob(c, "evm-rebates", () => runEvmRebates(c.env, c.get("cfg"), c.get("db"))));
+app.post("/v1/operator/jobs/evm-rewards", (c) => manualJob(c, "evm-rewards", () => runEvmRewards(c.env, c.get("cfg"), c.get("db"))));
 app.post("/v1/operator/jobs/evm-quotes", (c) => manualJob(c, "evm-quotes", () => runEvmQuotes(c.env, c.get("db"), quoteMarket(c.env))));
 
 /** The transactions an EVM chain's Indexer could not write and has not written since (#279): those it is trying again, and those set aside. */
@@ -566,7 +570,12 @@ export default {
         await job(runJob(db, "reward-rounds", () => runRewardRounds({ db, cfg: config(env), operations: operationsKey(env) }), { exclusive: true }));
       // The Keeper's calls on each EVM chain (#254), after Solana's jobs: the Destinations' earnings, the Payout Calls
       // and the Tax Vault's pieces, which take one piece a pool a minute at most.
-      if (run(CRONS.rewardRounds) && env.EVM_DEPLOYMENTS) await job(runJob(db, "keeper", () => runKeeper(env, config(env), db), { exclusive: true }));
+      if (run(CRONS.rewardRounds) && env.EVM_DEPLOYMENTS) {
+        await job(runJob(db, "keeper", () => runKeeper(env, config(env), db), { exclusive: true }));
+        // Then each chain's Reward Engine (#255, ADR 0029): the Holding Checks, and a round's Round Root posted by the
+        // round key on what the Keeper has just handed the Distributor; the Keeper pays it after its Round Delay.
+        await job(runJob(db, "evm-rewards", () => runEvmRewards(env, config(env), db), { exclusive: true }));
+      }
       // Posts on X naming the coins that traded lately (#160, ADR 0018), on the same ten-minute clock: a paid search per
       // coin, so it runs only once the owner has set the key, and never on a stack without one.
       if (run(CRONS.rewardRounds) && env.TWITTERAPI_API_KEY)

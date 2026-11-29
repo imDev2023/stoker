@@ -54,7 +54,7 @@ async function chainKeys(c: EvmChainConfig): Promise<EvmChainKeys> {
     name: c.profile.name,
     keys: [
       { role: "admin", address: admin, heldByApi: false, ...POWERS.admin },
-      { role: "round_key", address: named(round), heldByApi: false, ...POWERS.round_key },
+      { role: "round_key", address: named(round), heldByApi: held(c.roundKey, round), ...POWERS.round_key },
       { role: "ladder_key", address: named(ladder), heldByApi: held(c.ladderKey, ladder), ...POWERS.ladder_key },
       // The Keeper holds no power, so the chain's record of it is a label: the API's key is what pays.
       { role: "keeper", address: keeperAddress ?? named(keeper), heldByApi: keeperAddress !== null, ...POWERS.keeper },

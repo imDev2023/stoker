@@ -65,3 +65,9 @@ The text is the original's, one sentence a line.
   `jupiterMarket` in `apps/api/src/quotes/pricing.ts` now paces itself from the headers and retries a 429 after the window, and the stand-in in `tools/stack/src/market.ts` keeps the same window and refuses its very first price request, so every stack start proves the retry; on the free plan a full refresh takes about half a minute.
 - Turbo's free tier (items up to 107,520 bytes, 10 MiB per wallet and per IP for life) makes small images free, so a test that wants to see a top-up and a `metadata_upload` entry must send an image larger than that (the API only sniffs an image's first bytes); `arweave.test.ts` appends random bytes to the 1x1 PNG.
   The WebCrypto and fetch calls in `packages/arweave` want ArrayBuffer-backed views; `plainBytes` is the one cast, never a copy.
+
+## EVM Reward Rounds read the index, never the chain's state (#255)
+
+- A round's snapshot and every Holding Check read balances from `evm_transfers` at the chain Indexer's saved cursor, never past it: the cursor is saved only after a block is fully written, the transfers of a coin launched mid-range included, so a block at or below it is whole.
+- A posted Round Root is recomputed from the same index (`roots.ts`); anything that changes how balances or lots are derived (`holdings.ts`, `weights.ts`, `HOLDING_DAY_SECONDS`, the rules' scaling to 18 decimals) changes every later recomputation, and a root posted before the change raises `round_root_mismatch`. Change them only with no round in its Round Delay.
+- Only the Indexer writes `evm_transfers`; it holds the Indexer's lease like every other writer of a chain's coins.

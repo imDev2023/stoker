@@ -271,8 +271,15 @@
     {
       "idx": 38,
       "version": "7",
-      "when": 1795888240639,
-      "tag": "0038_evm_outside_trading",
+      "when": 1795888819839,
+      "tag": "0038_evm_rewards",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795982995042,
+      "tag": "0039_evm_outside_trading",
       "breakpoints": true
     }
   ]
