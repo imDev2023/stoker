@@ -98,18 +98,19 @@ evmRewardRoutes.get("/chains/:chain/rewards/claims/:wallet", async (c) => {
   if (!ADDRESS.test(wallet)) return c.json({ error: "wallet must be an EVM address" }, 400);
   const db = c.get("db");
   const mine = await db
-    .select({ claim: evmRoundClaims, round: evmRounds })
+    .select({ claim: evmRoundClaims, round: evmRounds, symbol: launches.symbol })
     .from(evmRoundClaims)
     .innerJoin(evmRounds, eq(evmRounds.id, evmRoundClaims.roundId))
+    .innerJoin(launches, eq(launches.mint, evmRounds.mint))
     .where(and(eq(evmRoundClaims.chain, chain.chain), sql`lower(${evmRoundClaims.wallet}) = ${wallet.toLowerCase()}`, ourRounds(chain), inArray(evmRounds.status, ["posting", "delay", "paying", "paid", "cancelled"]), isNotNull(evmRounds.round)))
     .orderBy(desc(evmRounds.round))
     .limit(200);
   const claims: EvmRewardClaims["claims"] = [];
-  for (const { claim, round } of mine) {
+  for (const { claim, round, symbol } of mine) {
     const all = await db.select({ wallet: evmRoundClaims.wallet, amount: evmRoundClaims.amount }).from(evmRoundClaims).where(eq(evmRoundClaims.roundId, round.id));
     const { proofOf } = roundTree(chain.profile.chainId, chain.distributor, round.round!, round.mint as Address, all.map((x) => ({ wallet: x.wallet, amount: BigInt(x.amount) })));
     claims.push({
-      chain: chain.chain as EvmRewardClaims["claims"][number]["chain"], distributor: chain.distributor, round: round.round!, coin: round.mint, source: round.source,
+      chain: chain.chain as EvmRewardClaims["claims"][number]["chain"], distributor: chain.distributor, round: round.round!, coin: round.mint, symbol, source: round.source,
       asset: { address: round.asset, decimals: round.assetDecimals }, amount: claim.amount, proof: proofOf.get(wallet.toLowerCase())!, status: claim.status, roundStatus: round.status,
       payableAt: iso(round.payableAt), paidHash: claim.paidHash,
       transaction: claimTransaction(chain, round.round!, claim.wallet as Address, BigInt(claim.amount), proofOf.get(wallet.toLowerCase())!),

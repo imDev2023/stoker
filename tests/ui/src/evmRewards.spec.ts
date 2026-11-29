@@ -11,7 +11,6 @@ test.skip(() => !hasEvm(), "the stack has no EVM fork: ROBINHOOD_RPC_URL is not 
 
 const factoryAbi = parseAbi([
   "function launch((string name, string symbol, address quote, bytes32 salt, address creatorDestination, uint256 firstBuy, uint8 launchType, uint16 taxBps, uint16 burnShareBps, uint16 liquidityShareBps, uint8 payoutAsset, uint16 creatorLockBps, uint32 creatorLockCliff, uint32 creatorLockUnlock) p) payable returns (address coin, bytes32 poolId)",
-  "event Launched(bytes32 indexed poolId, address indexed coin, address indexed quote, address creator)",
 ]);
 const NATIVE: Address = "0x0000000000000000000000000000000000000000";
 /** Mines past the chain's finality depth, then runs one of the API's jobs as the operator does; it must succeed. */
@@ -39,7 +38,9 @@ test("an EVM holder's rewards page shows a round in its Round Delay with the tim
     }),
   });
   expect(launch.status).toBe("success");
-  const coin = (await import("viem")).parseEventLogs({ abi: factoryAbi, logs: launch.logs, eventName: "Launched" })[0]!.args.coin;
+  // The factory's `Launched` names the coin as its second indexed topic, after the pool's id.
+  const launched = launch.logs.find((l) => l.address.toLowerCase() === e.factory.toLowerCase() && l.topics.length === 4)!;
+  const coin = (await import("viem")).getAddress(`0x${launched.topics[2]!.slice(26)}`);
   await job("indexer");
   await afterOpeningFee((await pub.getBlock({ blockNumber: launch.blockNumber })).timestamp);
   // The holder buys as the site's trade panel would: the transaction the API prepares, sent as it is.
@@ -63,7 +64,7 @@ test("an EVM holder's rewards page shows a round in its Round Delay with the tim
   await page.goto(`/rewards/${holder.address}`);
   await expectHydrated(page);
   const row = page.locator(`[data-round="${claim.round}"]`);
-  await expect(row).toContainText("in its Round Delay");
+  await expect(row).toContainText(`H${tag} · round ${claim.round} · in its Round Delay`);
   // The time it opens, as every page writes a time, and the claim itself: what the holder is owed.
   const opens = `${new Date(claim.payableAt!).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC`;
   await expect(row.locator('[data-claim="waits"]')).toHaveText(`opens ${opens}`);

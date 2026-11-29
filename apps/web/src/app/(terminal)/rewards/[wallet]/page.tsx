@@ -108,7 +108,7 @@ async function EvmWalletRewards({ wallet }: { wallet: string }) {
             {claims.map((c) => (
               <li key={`${c.chain}-${c.round}`} className={c.status === "paid" ? "" : styles.pending} data-round={c.round}>
                 <span>
-                  <Link href={`/coin/${c.coin}`}>{shortAddress(c.coin)}</Link> · {c.source === "earnings" ? "Creator's earnings, round " : "round "}
+                  <Link href={`/coin/${c.coin}`}>{c.symbol}</Link> · {c.source === "earnings" ? "Creator's earnings, round " : "round "}
                   {c.round} · {c.status === "paid" ? "paid" : c.roundStatus === "cancelled" ? "cancelled" : c.roundStatus === "delay" || c.roundStatus === "posting" ? "in its Round Delay" : "paying"}
                   {c.status !== "paid" && c.roundStatus !== "cancelled" && (
                     <>

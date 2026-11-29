@@ -231,7 +231,8 @@ test.describe.serial("Volume Rebates", () => {
     const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/v1/operator/jobs/rebates");
     await run.click();
     expect((await answered).status()).toBe(200);
-    await expect(jobs.getByRole("listitem").filter({ hasText: "rebates" })).toContainText("succeeded");
+    // Solana's job alone: a stack with a fork lists `evm-rebates` too (#254).
+    await expect(jobs.getByRole("listitem").filter({ hasText: /^rebates · / })).toContainText("succeeded");
     // A payment the run did not see land yet is recorded by the next one.
     if ((await walletRebates(large.publicKey)).rebates[0]?.status !== "paid") await runRebates();
 

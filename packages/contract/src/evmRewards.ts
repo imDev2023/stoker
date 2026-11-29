@@ -77,6 +77,8 @@ export const EvmRewardClaim = z.object({
   distributor: EvmAddress,
   round: z.number().int().positive(),
   coin: EvmAddress,
+  /** The coin's ticker, as its page names it. */
+  symbol: z.string(),
   source: z.enum(["tax", "earnings"]),
   asset: z.object({ address: EvmAddress, decimals: z.number().int() }),
   amount: raw,
