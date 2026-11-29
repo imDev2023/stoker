@@ -18,23 +18,23 @@ Renamed on 2026-11-18 (owner): this project is `stoker` on its folder (was `ston
 7. `docs/agents/` - this file's long form, read on demand: `code-map.md`, `run-and-test.md`, `settled.md`, `history.md` and `traps/`.
    Read the file the Traps index below names before the work it covers; none of them is loaded for you.
 
-### The frontier (2026-11-28)
+### The frontier (2026-11-29)
 
-- **Running:** relay lanes on #251 (PR #285), #255 and #256, side by side (owner, 2026-11-24).
-  The main session's unit: review #285 on the head its lane calls final and land it; its early read of `0c835e8a` is on the PR.
+- **Running:** relay lanes on #255 (PR #301, a draft) and #256 (PR #307), side by side (owner, 2026-11-24).
+  The main session's unit: review each on the head its lane calls final, and land it.
 - **Next unit:** Stoker on EVM chains, built here and not in kiln (owner, 2026-11-22): the PRD is #231, grilled with the owner in #235 (ADRs 0024 to 0030).
-  #241 to #249, #271 (`contracts/README.md` first), #252 to #254 and #279 have landed; #251, the gate, is the last contract slice.
+  #241 to #249, #271 (`contracts/README.md` first), #251 to #254 and #279 have landed; testnet 46630's record is in `packages/evm/deployments/`.
   The EVM Indexer stays off (`EVM_DEPLOYMENTS` unset) until the rehearsal (#257); #287 before a second chain.
   The evidence: `docs/evm/research/` and `spike/evm-robinhood-fork/README.md`.
 - **Solana:** the rewards roadmap is built through the Stoke Launch (#215) and the rehearsal's findings (#221 to #224) are fixed and on `main` (`docs/agents/history.md`).
 - **Row-Level Security (#201)** is built (migration `0030`); the issue stays open until Supabase's advisor shows neither finding on both projects.
-- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from `main` at c6bd40c (#302) and the web at b855e65 (#254), both on 2026-11-28; the database is through `0037`; five jobs fail, its RPC plan used up (#289).
+- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from `main` at 462e7c7 (#251, 2026-11-29) and the web at b855e65 (#254); the database is through `0037`; five jobs fail, its RPC plan used up (#289).
   After every merge the rehearsal is redeployed from `main`, the database first when `packages/db` changed, and the record goes on the issue; the line is in #193's last comment.
 - **Mainnet:** `stoker-api` is live on `api.stoker.markets` on its build from before these merges; its database is through `0020` and takes `0021` to `0037` at go-live, the API before the web.
   Go-live is #23: the checklist is `docs/runbooks/mainnet.md` section 12, and #23's latest comment says which item is open.
 - **The owner still owes:** the name Stoke Launch, theirs to overrule; the calls each lane left to overrule on #183, #184, #186, #211, #214, #215 and #221 to #224 (each issue's last comments, and the bodies of PRs #213, #217, #219, #225, #226, #228 and #229); on #23, item 9 (Always Use HTTPS), step 5b's backup disk, Helius Developer, then items 8, 10 and 12 at go-live; a Budget Table version with a share for `rebates` before the rebates pay anything (runbook section 17); the Reward Rounds' version 2 before the first Reward Launch (runbook section 6), and with it or after it the first Holding Weights (section 18); answers on #159; closing #128 and #129; three calls each on #193, #198 and #199 that are theirs to overrule (`docs/agents/settled.md`); and on #201, Supabase's advisor read again on both projects now that devnet has `0030` (mainnet's tables by the block on the issue, or at go-live).
   On EVM: #250 (the question to Robinhood), a hardware wallet address for the Admin (#251), the agent's calls in #231's Further Notes, the calls in PRs #260 to #278, the RPC tier for the EVM Indexer (#279), and pushing the knowledge bases' local commits.
-- **Open PRs on 2026-11-28:** #285, #301, #168 (`sign-in`) and #132 (`design-research`: merge its `docs/design/research/` or close it).
+- **Open PRs on 2026-11-29:** #301, #307, #168 (`sign-in`) and #132 (`design-research`: merge its `docs/design/research/` or close it).
   Check `gh pr list` before starting work, since cloud sessions also push here, and push every working branch.
 - **Site work** (phase 6, #137, and anything in the Playground's design) belongs in kiln unless the owner says otherwise.
 
@@ -144,7 +144,7 @@ EVM chains (owner, 2026-11-23, #235; Solana's verdicts stand):
 - The Opening Fee (ADR 0026): buys in the first 20 seconds pay a falling fee into the coin's liquidity; EVM alone.
 - Fees (ADR 0027): 1.00% for life, a Referrer Fee on top, no Graduation Fee, Uniswap's protocol fee read from the chain.
 - Quote Assets (ADR 0028): an issuer's powers are labels, never a bar; the registry key is cold; "Stock Tokens", text only, on Robinhood Chain.
-- Holder rewards (ADR 0029): a Round Root waits 24 hours and a cold Guard can cancel it; one claim model everywhere.
+- Holder rewards (ADR 0029): a Round Root waits the Round Delay (a setting, 24 hours on live chains) and a cold Guard can cancel it; one claim model everywhere.
 - Keys (ADR 0030): one hardware wallet as the Admin, three server keys, no audit and the unaudited statement; STOKER on Solana only.
 
 Design and brand:
