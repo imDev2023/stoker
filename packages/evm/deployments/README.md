@@ -43,7 +43,7 @@ None of them sends anything.
 ## The chains
 
 - `46630.json`, Robinhood Chain's testnet: the rehearsal of #251, with a test Admin whose key is a throwaway.
-  It is a rehearsal and no coin on it is a Launch of Stoker's; the API has no profile for the chain (`../src/chains.ts`), which is #257's.
+  It is a rehearsal and no coin on it is a Launch of Stoker's; the API reads it as `robinhood` through the profile `ROBINHOOD_TESTNET` (`../src/chains.ts`, #257), and the devnet rehearsal's `EVM_DEPLOYMENTS` (`apps/api/wrangler.jsonc`) carries its block, which the lint holds to this file.
   It is the second set, deployed on 2026-11-28 from commit `67a97384` with a Round Delay of 300 seconds: 76 checks passed on the chain, 79 once the three server keys were held, all nine sources are verified on its explorer, and the whole rehearsal ran on it.
   The first set, deployed that morning from `8e80f16c` with 24 hours in its source, is this file as it was at commit `3e93e1df`: its block was first published without the Distributor and written again by `record`, and once more with the three Destinations, which `EvmDeployment` came to require when #254 landed.
 - `4663.json`, Robinhood Chain: not deployed.

@@ -85,6 +85,35 @@ for (const file of files) {
   }
 }
 
+// An API's `EVM_DEPLOYMENTS` in a Worker's settings (#257): each deployment that names a chain with a published record
+// carries that record's own addresses and first block, so the devnet rehearsal never reads a set that was replaced.
+// wrangler.jsonc holds whole-line comments only, so those lines are dropped before it is read as JSON.
+const records = files.map((file) => JSON.parse(readFileSync(resolve(folder, file), "utf8"))).filter((r) => r.evmDeployment);
+const wranglerPath = resolve(root, "apps/api/wrangler.jsonc");
+const wrangler = JSON.parse(readFileSync(wranglerPath, "utf8").split("\n").filter((line) => !line.trim().startsWith("//")).join("\n"));
+const environments = [["(top level)", wrangler.vars ?? {}], ...Object.entries(wrangler.env ?? {}).map(([name, e]) => [name, e.vars ?? {}])];
+for (const [name, vars] of environments) {
+  if (!vars.EVM_DEPLOYMENTS) continue;
+  const say = (what) => problems.push(`apps/api/wrangler.jsonc, ${name}: ${what}`);
+  let list;
+  try {
+    list = JSON.parse(vars.EVM_DEPLOYMENTS);
+  } catch (e) {
+    say(`EVM_DEPLOYMENTS is not JSON (${e.message})`);
+    continue;
+  }
+  for (const d of Array.isArray(list) ? list : []) {
+    const record = records.find((r) => r.evmDeployment.chain === d.chain);
+    if (!record) {
+      say(`EVM_DEPLOYMENTS names ${d.chain}, which has no published record`);
+      continue;
+    }
+    for (const [key, value] of Object.entries(record.evmDeployment)) {
+      if (JSON.stringify(d[key]) !== JSON.stringify(value)) say(`EVM_DEPLOYMENTS' ${d.chain} has another ${key} than ${record.chainId}.json's`);
+    }
+  }
+}
+
 if (problems.length > 0) {
   for (const p of problems) console.error(`EVM deployments: ${p}`);
   console.error("EVM deployments: a record is never written by hand; `contracts/script/deploy.sh <chain> record` writes its API block again.");

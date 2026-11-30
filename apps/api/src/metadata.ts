@@ -61,13 +61,15 @@ async function anchor(mint: string, item: Item) {
  */
 export async function signMetadataItems(
   db: Db, bucket: R2Bucket, cfg: Config, operations: Keypair, m: Metadata, image: { bytes: Uint8Array; contentType: string },
+  /** An EVM coin's chain id, from its deployment's profile: a testnet's is not the chain's own (#257). */
+  chainId?: number,
 ) {
   const mint = m.id;
   // A Solana coin's items are tagged as they always were. An EVM coin's also name its chain, by its chain id and never
   // by a name: on Robinhood Chain the chain's marks stay out of a coin's metadata (ADR 0028).
   const common = [
     { name: "App-Name", value: APP_NAME }, { name: "Launch-Mint", value: mint },
-    ...(isEvmChain(m.chain) ? [{ name: "Chain-Id", value: String(EVM_CHAINS[m.chain].chainId) }] : []),
+    ...(isEvmChain(m.chain) ? [{ name: "Chain-Id", value: String(chainId ?? EVM_CHAINS[m.chain].chainId) }] : []),
   ];
   const imageItem = await signDataItem(operations.secretKey, {
     data: image.bytes, tags: [{ name: "Content-Type", value: image.contentType }, ...common], anchor: await anchor(mint, "image"),

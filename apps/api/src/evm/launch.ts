@@ -420,7 +420,7 @@ export async function prepareEvmLaunch(c: Context<AppEnv>, form: FormData): Prom
       })
       .returning();
     // Signed now, so the coin's permanent address is known before it launches; uploaded only once the launch has landed.
-    ({ metadataUri } = await signMetadataItems(db, c.env.METADATA_BUCKET, cfg, operationsKey(c.env), record!, picture));
+    ({ metadataUri } = await signMetadataItems(db, c.env.METADATA_BUCKET, cfg, operationsKey(c.env), record!, picture, config.profile.chainId));
   }
 
   const body: PreparedEvmLaunch = { chain: f.chain, coin, pool, salt, metadataUri, ...step, terms, firstBuy: firstBuy && firstBuyToContract(firstBuy) };
