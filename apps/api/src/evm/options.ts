@@ -139,8 +139,9 @@ async function load(db: Db, x: EvmContext): Promise<ChainOptions> {
     sharesMaxBps: REWARD_SHARES_MAX_BPS,
     payoutAssets: ["coin", "quote"],
     creatorLock: settings.creatorLock,
-    // The Creator's own wallet alone until the other three Destinations have their contracts (#248).
-    destinations: ["wallet"],
+    // The Creator's own wallet, or one of the deployment's three Destination contracts (#248, #254), which every
+    // deployment names (#257: the form had offered the wallet alone since before they existed).
+    destinations: ["wallet", "holders", "burn", "liquidity"],
   };
   return { body, settings, listed };
 }

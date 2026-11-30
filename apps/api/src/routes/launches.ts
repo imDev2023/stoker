@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { Connection, PublicKey, type ParsedAccountData } from "@solana/web3.js";
 import { alias } from "drizzle-orm/pg-core";
 import { and, asc, count, desc, eq, ilike, inArray, like, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
-import { cpmmPdas, launchlabPdas, programsFor } from "@launchpad/chain";
+import { cpmmPdas, launchlabPdas, programsFor, WSOL_MINT } from "@launchpad/chain";
 import {
   Chain as Chains, ChainsParam, LaunchListQuery, LINK_KINDS, SPARKLINE_POINTS, type CoinCreatorTier, type Holder, type HolderKind, type HolderList, type LaunchLinks, type LaunchList, type LaunchQuoteList,
   type Chain, type CreatorLockTerms, type LaunchSummary, type MarketValue,
@@ -18,6 +18,13 @@ import { coinTiers } from "../fees/ladder";
 import { toQuoteRef } from "../quotes/assets";
 import { graduationFeeOf } from "./creatorEarnings";
 import { curveProgress } from "./trades";
+
+/**
+ * SOL's USD price, from its own row of the Quote Registry: an EVM asset is priced in SOL alone (#254), and its USD
+ * figure goes through this. The subquery names the table itself, so its column is the inner row's, never the outer
+ * query's joined Quote Asset.
+ */
+const SOL_USD = sql`(select q.price_usd::double precision from quote_assets q where q.mint = ${WSOL_MINT.toBase58()})`;
 
 /** The read API for Launches: the board's sorted and filtered list, one Launch, the Quote Assets in use, and holders. */
 export const launchRoutes = new Hono<AppEnv>();
@@ -84,11 +91,13 @@ async function queryLaunches(db: Db, notHolders: string[], given: Filters, sort:
     sql`(${raw}::double precision / power(10::double precision, ${decimals}))`;
   const capQuote = sql`(${launchMarkets.price} * ${whole(launches.supply, launches.decimals)})`;
   const volRaw = sql`coalesce(${volume.raw}, 0)`;
-  // A Solana coin's Quote Asset is in the Quote Registry; an EVM coin's in its chain's (#252), which has no prices yet.
+  // A Solana coin's Quote Asset is in the Quote Registry; an EVM coin's in its chain's (#252), priced in SOL alone
+  // (#254), so its USD figure goes through SOL's own (#257: the board read the Quote Registry's prices only, and every
+  // EVM coin had no value in SOL or USD, sorted last by market cap and by trend, with no USD chart).
   const quoteDecimals = sql`coalesce(${quoteAssets.decimals}, ${evmQuoteAssets.decimals})`;
   const volQuote = whole(volRaw, quoteDecimals);
-  const inSol = (v: SQL) => sql<number | null>`${v} * ${quoteAssets.priceSol}::double precision`;
-  const inUsd = (v: SQL) => sql<number | null>`${v} * ${quoteAssets.priceUsd}::double precision`;
+  const inSol = (v: SQL) => sql<number | null>`${v} * coalesce(${quoteAssets.priceSol}::double precision, ${evmQuoteAssets.priceSol}::double precision)`;
+  const inUsd = (v: SQL) => sql<number | null>`${v} * coalesce(${quoteAssets.priceUsd}::double precision, ${evmQuoteAssets.priceSol}::double precision * ${SOL_USD})`;
   const progress = sql`coalesce(${curves.realQuote}, 0) / nullif(${launches.graduationTarget}, 0)`;
   // The price 24 hours ago, for the day's change: after the last trade before the window, or, for a coin younger than
   // that, before its first trade (the curve's starting price). Null until the coin has traded at all.
@@ -372,13 +381,20 @@ async function evmLaunchQuotes(db: Db, chain: Chain | undefined) {
       quote: evmQuoteAssets,
       launches: launchCount,
       volQuote: sql<number>`(coalesce(${volume.raw}, 0)::double precision / power(10::double precision, ${evmQuoteAssets.decimals}))`,
+      // In SOL by the asset's own price (#254), and in USD through SOL's (#257); null while the asset has no price.
+      volSol: sql<number | null>`(coalesce(${volume.raw}, 0)::double precision / power(10::double precision, ${evmQuoteAssets.decimals})) * ${evmQuoteAssets.priceSol}::double precision`,
+      solUsd: sql<number | null>`${SOL_USD}`,
     })
     .from(launches)
     .innerJoin(evmQuoteAssets, and(eq(evmQuoteAssets.chain, launches.chain), eq(evmQuoteAssets.address, launches.quoteMint)))
     .leftJoin(volume, and(eq(volume.chain, launches.chain), eq(volume.quoteMint, launches.quoteMint)))
     .where(chain ? eq(launches.chain, chain) : undefined)
     .groupBy(evmQuoteAssets.chain, evmQuoteAssets.address, volume.raw);
-  return rows.map((r) => ({ ...evmQuoteRef(r.quote), launches: r.launches, volume24h: { quote: num(r.volQuote)!, sol: null, usd: null } }));
+  return rows.map((r) => {
+    const sol = num(r.volSol);
+    const solUsd = num(r.solUsd);
+    return { ...evmQuoteRef(r.quote), launches: r.launches, volume24h: { quote: num(r.volQuote)!, sol, usd: sol !== null && solUsd !== null ? sol * solUsd : null } };
+  });
 }
 
 launchRoutes.get("/launches/:mint", async (c) => {

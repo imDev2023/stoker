@@ -8,7 +8,7 @@ import { ApiRequestError, LaunchRefusedError, getLaunch, prepareEvmLaunch, repor
 import { lockSentence } from "@/lib/creatorLock";
 import { DESTINATION_SUMMARY } from "@/lib/earnings";
 import { EvmReverted, isRejection, isShortOfFunds, waitForReceipt } from "@/lib/evmWallet";
-import { formatAmount, formatUnits, quoteAmountShown, quotePriceShown, quoteTicker, shownRaw, type ExplorerTarget } from "@/lib/format";
+import { formatSmallAmount, formatUnits, quoteAmountShown, quotePriceShown, quoteTicker, shownRaw, type ExplorerTarget } from "@/lib/format";
 import { LINK_KINDS, linkProblem, type LinkKind } from "@/lib/links";
 import { LIQUIDITY_LAUNCH } from "@/lib/liquidityLaunch";
 import { burnShareTitle } from "@/lib/rewardBurn";
@@ -446,7 +446,7 @@ function Summary({ options, o, ticker, symbol, preview, step, failed, error, exp
             </div>
             <div>
               <dt>Opening Value</dt>
-              <dd>{formatAmount(shownRaw(listing.openingValue, quote).toString(), quote.decimals)} {ticker}</dd>
+              <dd>{formatSmallAmount(shownRaw(listing.openingValue, quote).toString(), quote.decimals)} {ticker}</dd>
             </div>
             <div>
               <dt>Graduates at</dt>

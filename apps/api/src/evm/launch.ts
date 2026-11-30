@@ -291,12 +291,14 @@ export async function prepareEvmLaunch(c: Context<AppEnv>, form: FormData): Prom
   const tax = inWords(() => taxChoice(f));
   const reward = tax.taxKind === "reward";
   inWords(() => {
-    if (tax.taxKind === "liquidity") checkLiquidityLaunch({ rewardPayout: f.rewardPayout ?? null, rewardBurnBps: f.rewardBurn ?? null, rewardLiquidityBps: f.rewardLiquidity ?? null });
+    if (tax.taxKind === "liquidity") {
+      checkLiquidityLaunch({ rewardPayout: f.rewardPayout ?? null, rewardBurnBps: f.rewardBurn ?? null, rewardLiquidityBps: f.rewardLiquidity ?? null, earningsDestination: f.earningsDestination });
+    }
     if (f.rewardPayout && !tax.rewardTaxBps) throw new LaunchModeError("A payout asset is only for a Reward Launch. Choose a Reward Tax, or leave the payout asset out.");
     checkRewardShares(tax.rewardTaxBps, f.rewardBurn ?? null, f.rewardLiquidity ?? null);
   });
   const destination = f.earningsDestination ?? "wallet";
-  if (!options.destinations.includes(destination)) refuse(400, `On ${chainName} a Creator's earnings go to the Creator's own wallet for now. Choose your wallet.`);
+  if (!options.destinations.includes(destination)) refuse(400, `On ${chainName} a Creator's earnings can't go there. Choose your wallet, your holders, a burn or liquidity.`);
   const lock = inWords(() => creatorLockChoice(f));
   if (lock) checkCreatorLock(lock, settings);
   const terms: EvmLaunchTerms = {
@@ -315,8 +317,9 @@ export async function prepareEvmLaunch(c: Context<AppEnv>, form: FormData): Prom
   const salt = (f.salt as Hex | undefined) ?? randomSalt();
   const params: LaunchParams = {
     name: f.name, symbol: f.symbol, quote, salt,
-    // Zero is the Creator's own wallet, the one Destination today; another names its contract here (#248).
-    creatorDestination: NATIVE,
+    // Zero is the Creator's own wallet; another Destination is the deployment's own contract for it (#248), and a
+    // Destination of another deployment would strand the earnings for good.
+    creatorDestination: destination === "wallet" ? NATIVE : config.destinations[destination],
     firstBuy: amount ?? 0n,
     launchType: LAUNCH_TYPE[terms.type], taxBps: terms.taxBps, burnShareBps: terms.burnShareBps,
     // The factory takes no liquidity share for a Stoke Launch: it writes the whole one itself.

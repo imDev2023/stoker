@@ -78,6 +78,17 @@ export function quoteAmountShown(raw: string | bigint, quote: Pick<QuoteRef, "mu
   return formatUnits(shownRaw(raw, quote).toString(), quote.decimals, maxFraction);
 }
 
+/**
+ * A raw amount under one whole unit with at least `significant` of its digits, never fewer than `formatAmount`'s four
+ * places: 0.000198 ETH reads 0.000198, where four places would cut it to 0.0001, half of it (#257). Cut, never rounded.
+ */
+export function formatSmallAmount(raw: string, decimals: number, significant = 3) {
+  const n = BigInt(raw);
+  if (n === 0n || n >= 10n ** BigInt(decimals)) return formatAmount(raw, decimals);
+  const zeros = decimals - n.toString().length;
+  return formatUnits(raw, decimals, Math.max(4, zeros + significant));
+}
+
 /** A price or a value in whole units of a Quote Asset, as a wallet shows it: through a Stock Token's multiplier in force. */
 export function quotePriceShown(value: number, quote: Pick<QuoteRef, "multiplier">) {
   return quote.multiplier === null ? value : value * (Number(quote.multiplier) / 1e18);
@@ -109,10 +120,12 @@ const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
 /** The same price with its run of leading zeros counted in a subscript, 0.0₈2791 for 0.000000002791, so it fits an axis. */
 export function formatPriceCompact(price: number) {
   const full = formatPrice(price);
-  const match = /^0\.(0{4,})(\d+)$/.exec(full);
+  // A chart's axis pads below its lowest price, so it can ask for a tick under zero: its sign stays, and its zeros are
+  // counted as a price's are (#257: -0.000000000000000000000000000004733 was written out in full under a coin's chart).
+  const match = /^(-?)0\.(0{4,})(\d+)$/.exec(full);
   if (!match) return full;
-  const zeros = String(match[1]!.length).replace(/\d/g, (d) => SUBSCRIPT[Number(d)]!);
-  return `0.0${zeros}${match[2]}`;
+  const zeros = String(match[2]!.length).replace(/\d/g, (d) => SUBSCRIPT[Number(d)]!);
+  return `${match[1]}0.0${zeros}${match[3]}`;
 }
 
 /** A raw amount for display where space is short: two decimals from 1 upward (70.83), four below (0.1275). */

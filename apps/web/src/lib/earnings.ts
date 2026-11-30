@@ -15,8 +15,11 @@ export const DESTINATION_NAMES: Record<CreatorEarningsDestination, string> = {
   liquidity: "Liquidity",
 };
 
-/** What each choice does, in one line under its name on the launch form. */
-export function destinationChoiceLine(destination: CreatorEarningsDestination, coin: string, quote: string) {
+/**
+ * What each choice does, in one line under its name on the launch form. On an EVM chain the liquidity Destination buys
+ * no coin: it adds the Quote Asset alone to the pool as Support Liquidity (ADR 0025, #248), which the line says (#257).
+ */
+export function destinationChoiceLine(destination: CreatorEarningsDestination, coin: string, quote: string, family: "solana" | "evm" = "solana") {
   switch (destination) {
     case "wallet":
       return "Paid to you, with nothing to claim.";
@@ -25,6 +28,7 @@ export function destinationChoiceLine(destination: CreatorEarningsDestination, c
     case "burn":
       return `Buys ${coin} in its own market and burns what it buys.`;
     case "liquidity":
+      if (family === "evm") return `Adds ${quote} to ${coin}'s pool as Support Liquidity, locked for good, with no ${coin} bought.`;
       return `Buys ${coin}, pairs it with ${quote} and locks both in its pool for good.`;
   }
 }
