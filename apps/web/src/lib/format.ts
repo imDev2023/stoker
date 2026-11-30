@@ -79,14 +79,15 @@ export function quoteAmountShown(raw: string | bigint, quote: Pick<QuoteRef, "mu
 }
 
 /**
- * A raw amount under one whole unit with at least `significant` of its digits, never fewer than `formatAmount`'s four
- * places: 0.000198 ETH reads 0.000198, where four places would cut it to 0.0001, half of it (#257). Cut, never rounded.
+ * A raw amount under one whole unit with at least three significant digits, never fewer than `places` (four unless
+ * given): 0.000198 ETH reads 0.000198, where four places would cut it to 0.0001, half of it, and a holder's 0.0000045
+ * ETH would read 0 (#257). From one whole unit up, `places` (or `formatAmount`'s). Cut, never rounded.
  */
-export function formatSmallAmount(raw: string, decimals: number, significant = 3) {
+export function formatSmallAmount(raw: string, decimals: number, places?: number) {
   const n = BigInt(raw);
-  if (n === 0n || n >= 10n ** BigInt(decimals)) return formatAmount(raw, decimals);
+  if (n === 0n || n >= 10n ** BigInt(decimals)) return places === undefined ? formatAmount(raw, decimals) : formatUnits(raw, decimals, places);
   const zeros = decimals - n.toString().length;
-  return formatUnits(raw, decimals, Math.max(4, zeros + significant));
+  return formatUnits(raw, decimals, Math.min(decimals, Math.max(places ?? 4, zeros + 3)));
 }
 
 /** A price or a value in whole units of a Quote Asset, as a wallet shows it: through a Stock Token's multiplier in force. */

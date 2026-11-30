@@ -12,7 +12,9 @@ export function EvmRewardClaim({ claim, opensAt }: { claim: Claim; opensAt: stri
   const evm = useEvmWallet();
   const [state, setState] = useState<{ sending: boolean; hash: string | null; error: string | null }>({ sending: false, hash: null, error: null });
   const open = claim.payableAt !== null && Date.parse(claim.payableAt) <= Date.now();
-  if (claim.status === "paid" || state.hash) return null;
+  if (claim.status === "paid") return null;
+  // The claim landed: said in its place until the Indexer has read it and the row says paid (#257: the line ended in "·").
+  if (state.hash) return <span data-claim="sent">claimed</span>;
   if (!open) return <span data-claim="waits">opens {opensAt}</span>;
   if (!evm?.connected) return <span data-claim="connect">connect a wallet to claim it yourself</span>;
   const send = async () => {
