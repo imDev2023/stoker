@@ -73,7 +73,9 @@ export function CreatorDashboard({ platform }: { platform: PlatformInfo }) {
       </header>
       {!creator ? (
         <div className={`card ${styles.connect}`}>
-          <p>Connect the wallet you launched with to see what your coins have earned you.</p>
+          {/* Beside an EVM chain's section the prompt names its own chain, as that section's does (#257): an EVM wallet already
+              connected otherwise met an unnamed "Connect the wallet you launched with" at the top of the page. */}
+          <p>{evmChains.length > 0 ? "Connect the wallet you launched with on Solana to see what your coins there have earned you." : "Connect the wallet you launched with to see what your coins have earned you."}</p>
           <WalletButton variant="inline" />
         </div>
       ) : !own ? (
