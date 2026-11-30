@@ -20,7 +20,7 @@ Renamed on 2026-11-18 (owner): this project is `stoker` on its folder (was `ston
 
 ### The frontier (2026-11-29)
 
-- **Running:** no lane; #255 (PR #301) and #256 (PR #307) landed on 2026-11-29, reviewed and fixed by the main session.
+- **Running:** relay lane `evm-rehearsal` on #257's rehearsal half (testnet 46630 through the site; started 2026-11-30, scoped in the ticket's comment); the main session reviews its PRs and lands them.
 - **Next unit:** Stoker on EVM chains, built here and not in kiln (owner, 2026-11-22): the PRD is #231, grilled with the owner in #235 (ADRs 0024 to 0030).
   #241 to #249, #271 (`contracts/README.md` first), #251 to #256 and #279 have landed; testnet 46630's record is in `packages/evm/deployments/`.
   The EVM Indexer stays off (`EVM_DEPLOYMENTS` unset) until the rehearsal (#257); #287 before a second chain.
