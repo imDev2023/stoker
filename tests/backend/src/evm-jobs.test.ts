@@ -150,7 +150,13 @@ describe.skipIf(!hasEvm)("EVM chain: the Tax Vault's calls and the Destinations'
     expect(run.applied.map((a) => a.coin)).toEqual(expect.arrayContaining([burning.coin, liquid.coin]));
     const coinLedger = async (coin: Address) => ((await api(`/v1/launches/${coin}/ledger`)) as { entries: { kind: string; source: string; destination: string; amount: string; chain: string }[] }).entries;
 
-    const burnEntries = await coinLedger(burning.coin);
+    // The Keeper's run is followed by one Indexer run, which may stop at its budget before the run's last transactions
+    // when the shared stack is busy (#315): it is run again until the Destination's payment is read, a few times at most.
+    let burnEntries = await coinLedger(burning.coin);
+    for (let i = 0; i < 5 && !burnEntries.some((x) => x.kind === "creator_credit"); i++) {
+      await runIndexer();
+      burnEntries = await coinLedger(burning.coin);
+    }
     const credited = burnEntries.find((x) => x.kind === "creator_credit");
     expect(credited).toMatchObject({ chain: "robinhood", destination: e.destinations.burn });
     expect(burnEntries.find((x) => x.kind === "earnings_applied")).toMatchObject({ source: e.destinations.burn, destination: e.taxVault, amount: credited!.amount });
