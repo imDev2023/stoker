@@ -149,7 +149,7 @@ Each step is done in this order, and each is checked before the next; the checks
 1. **#250 is answered.**
    Robinhood has said whether the site may name the chain beside each Launch, and the answer is recorded on #250.
    Until it is, the site names the chain in plain text only, as it does now (ADR 0028).
-2. **Every rehearsal finding that touches custody or a payment is closed** (the list is #257's record): #313 at least, since without it a coin that stops trading after its hour never graduates and what starts at Graduation (its Creator Lock's clock among them) waits on someone's call.
+2. **Every rehearsal finding that touches custody or a payment is closed** (the list is #257's record): #313 at least, since without it a coin that stops trading after its hour never graduates and what starts at Graduation (its Creator Lock's clock among them) waits on someone's call; and #315, since on a live chain many coins name one Destination, and with two of them the Ledger missed a coin's Creator share.
    The PR of the rehearsal's fixes has landed and the devnet rehearsal has been redeployed from `main` with it.
 3. **The Admin's hardware wallet address is in the settings** (#251).
    Read off the device's own screen, compared character by character, and written as `admin` in `contracts/script/config/robinhood.json` by a PR.
