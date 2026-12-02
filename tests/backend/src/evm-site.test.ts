@@ -283,7 +283,11 @@ describe.skipIf(!hasEvm)("the contracts, the fees and the Quote Assets of an EVM
     const chain: EvmChainContracts = list.chains[0]!;
     expect(chain).toMatchObject({ name: "Robinhood Chain", chainId: 4663, explorer: ROBINHOOD_CHAIN.explorer, source: `${ROBINHOOD_CHAIN.explorer}/address/${e.factory}?tab=contract` });
     const byName = new Map(chain.contracts.map((c) => [c.name, c]));
-    for (const [name, address] of [["StokerFactory", e.factory], ["StokerHook", e.hook], ["QuoteRegistry", e.registry], ["TaxVault", e.taxVault]] as const) {
+    // The three Creator Earnings Destinations a launch may name are ours too (#257).
+    for (const [name, address] of [
+      ["StokerFactory", e.factory], ["StokerHook", e.hook], ["QuoteRegistry", e.registry], ["TaxVault", e.taxVault],
+      ["HoldersDestination", e.destinations.holders], ["BurnDestination", e.destinations.burn], ["LiquidityDestination", e.destinations.liquidity],
+    ] as const) {
       expect(byName.get(name)).toMatchObject({ address, source: `${ROBINHOOD_CHAIN.explorer}/address/${address}?tab=contract`, abi: `/v1/chains/robinhood/contracts/${name}/abi` });
     }
     expect(chain.uniswap.find((u) => u.name === "PoolManager")).toMatchObject({ address: ROBINHOOD_CHAIN.uniswap.poolManager, abi: null });
@@ -352,6 +356,26 @@ describe.skipIf(!hasEvm)("the contracts, the fees and the Quote Assets of an EVM
     expect((await get(`/v1/chains/robinhood/quotes/${zeroAddress.replace(/0$/, "1")}`)).status).toBe(404);
   });
 
+});
+
+describe.skipIf(!hasEvm)("an EVM coin's market in SOL and USD (#257)", () => {
+  test("once the chain's native asset is priced, a coin paired with it has its market cap and volume in SOL and USD, on the board and its page", async () => {
+    const quotes = await fetch(`${env().apiUrl}/v1/operator/jobs/evm-quotes`, { method: "POST", headers: { authorization: `Bearer ${env().operatorToken}` } });
+    expect(quotes.status).toBe(200);
+    const priceSol = Number(((await quotes.json()) as { summary: { chains: { priced: { asset: string; priceSol: string }[] }[] } }).summary.chains[0]!.priced.find((p) => p.asset === NATIVE)!.priceSol);
+    expect(priceSol).toBeGreaterThan(0);
+    const l = await launchCoin(await evmWallet());
+    await swapExactIn(await evmWallet(), l, "buy", 10n ** 16n);
+    await runIndexer();
+    const page = (await ok(`/v1/launches/${l.coin}`)) as { market: { marketCap: { quote: number; sol: number | null; usd: number | null }; volume24h: { quote: number; sol: number | null; usd: number | null } } };
+    const { marketCap, volume24h } = page.market;
+    expect(marketCap.sol).toBeCloseTo(marketCap.quote * priceSol, 9);
+    expect(volume24h.sol).toBeCloseTo(volume24h.quote * priceSol, 9);
+    expect(marketCap.usd).not.toBeNull();
+    expect(marketCap.usd! / marketCap.sol!).toBeGreaterThan(0);
+    const board = (await ok(`/v1/launches?chains=robinhood&limit=100`)) as { launches: { mint: string; market: { marketCap: { sol: number | null } } }[] };
+    expect(board.launches.find((x) => x.mint === l.coin)!.market.marketCap.sol).toBeCloseTo(marketCap.sol!, 9);
+  });
 });
 
 describe("a Solana coin answers as before (#256)", () => {

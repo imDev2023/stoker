@@ -2,7 +2,7 @@
 // what a wallet would ask, sends exactly what it answers with a real key, and reads the result back from the chain.
 // The fork needs ROBINHOOD_RPC_URL; without it the stack has no EVM side and these tests skip by name.
 import { describe, expect, inject, test } from "vitest";
-import { erc20Abi, parseAbi, type Address, type Hex } from "viem";
+import { decodeFunctionData, erc20Abi, parseAbi, type Address, type Hex } from "viem";
 import { LaunchList } from "@launchpad/contract";
 import { NATIVE, ROBINHOOD_CHAIN, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
 import { env, launchedCoin, uniqueTag } from "./client";
@@ -59,7 +59,7 @@ describe.skipIf(!hasEvm)("EVM launch: what a chain offers, and what a launch wou
       chain: "robinhood", name: "Robinhood Chain", chainId: 4663, explorer, stockName: "Stock Token", native: { symbol: "ETH", name: "Ether", decimals: 18 },
       supply: SUPPLY.toString(), decimals: 18, platformFeeBps: 100, openingFee: { startBps: 9_900, seconds: 20 }, taxRatesBps: [100, 200, 300, 400, 500],
       shareStepsBps: [0, 1_000, 2_500, 5_000], sharesMaxBps: 5_000, payoutAssets: ["coin", "quote"],
-      creatorLock: { maxBps: 2_000, minSeconds: WEEK, maxPartSeconds: 4 * 365 * 86_400 }, destinations: ["wallet"],
+      creatorLock: { maxBps: 2_000, minSeconds: WEEK, maxPartSeconds: 4 * 365 * 86_400 }, destinations: ["wallet", "holders", "burn", "liquidity"],
     });
     // What a wallet that has never met the chain is given to add it: the public RPC, never the API's own.
     expect(o.wallet).toEqual({
@@ -290,6 +290,27 @@ describe.skipIf(!hasEvm)("EVM launch: prepared by the API, sent by the Creator's
     expect(await termsOf(stoke.p.pool)).toMatchObject({ launchType: 2, taxBps: 200, burnShareBps: 0, liquidityShareBps: 10_000, payoutAsset: 0 });
   });
 
+  test("a Creator Earnings Destination the form chooses is the deployment's own contract in the launch it prepares, and a Stoke Launch never pays holders (#257)", async () => {
+    const creator = await evmWallet();
+    const { destinations } = evm()!;
+    // Read from the prepared transaction, never sent: a coin on the shared stack naming a Destination changes what the
+    // Destinations' tests in evm-jobs.test.ts read of them (#315).
+    const destinationOf = (data: string) => {
+      const { functionName, args } = decodeFunctionData({ abi: stokerFactoryAbi, data: data as Hex });
+      expect(functionName).toBe("launch");
+      return (args[0] as { creatorDestination: Address }).creatorDestination;
+    };
+    for (const kind of ["holders", "burn", "liquidity"] as const) {
+      const p = await prepared({ creator: creator.address, earningsDestination: kind });
+      expect(p).toMatchObject({ step: "launch", terms: { earningsDestination: kind } });
+      expect(destinationOf(p.transaction!.data)).toBe(destinations[kind]);
+    }
+    // The wallet is the zero address, which the factory reads as the Creator's own.
+    const own = await prepared({ creator: creator.address, earningsDestination: "wallet" });
+    expect(destinationOf(own.transaction!.data)).toBe(NATIVE);
+    expect(await refusal({ creator: creator.address, liquidityTax: "200", earningsDestination: "holders" })).toMatchObject({ status: 400, error: expect.stringMatching(/pays its holders nothing/) });
+  });
+
   test("a Creator Lock of a fifth is held out of the seed, and the First Buy against the smaller seed is still exact", async () => {
     const creator = await evmWallet();
     const amount = 2n * 10n ** 16n;
@@ -351,7 +372,8 @@ describe.skipIf(!hasEvm)("EVM launch: prepared by the API, sent by the Creator's
     await says({ ...base, rewardBurn: "1000" }, 400, /^A Reward Burn is only for a Reward Launch/);
     await says({ ...base, rewardTax: "100", rewardBurn: "5000", rewardLiquidity: "2500" }, 400, /^Holders keep at least half of every reward/);
     await says({ ...base, liquidityTax: "100", rewardBurn: "1000" }, 400, /has no Reward Burn/);
-    await says({ ...base, earningsDestination: "holders" }, 400, /^On Robinhood Chain a Creator's earnings go to the Creator's own wallet for now/);
+    // A Stoke Launch pays its holders nothing, so its Creator Earnings can't go to them (#257).
+    await says({ ...base, liquidityTax: "200", earningsDestination: "holders" }, 400, /pays its holders nothing/);
     await says({ ...base, lockBps: "2500", lockCliffSeconds: String(WEEK) }, 400, /^A Creator Lock can hold 20% of the supply at most/);
     await says({ ...base, lockBps: "1000", lockCliffSeconds: "86400" }, 400, /^A Creator Lock lasts 7 days at least/);
     await says({ ...base, lockBps: "1000", lockCliffSeconds: String(5 * 365 * 86_400) }, 400, /can each be 1460 days at most/);

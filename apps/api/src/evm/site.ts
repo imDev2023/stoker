@@ -7,7 +7,7 @@ import {
   type EvmQuoteAssetList, type QuoteLabel, type QuoteRef,
 } from "@launchpad/contract";
 import {
-  checksum, distributorAbi, NATIVE, quoteRegistryAbi, stokerCoinAbi, stokerCreatorLockAbi, stokerFactoryAbi, stokerHookAbi, stokerKeysAbi, taxVaultAbi,
+  burnDestinationAbi, checksum, distributorAbi, holdersDestinationAbi, liquidityDestinationAbi, NATIVE, quoteRegistryAbi, stokerCoinAbi, stokerCreatorLockAbi, stokerFactoryAbi, stokerHookAbi, stokerKeysAbi, taxVaultAbi,
   type EvmChainProfile,
 } from "@launchpad/evm";
 import { evmQuoteAssets, launches, launchMetadata, type Db } from "@launchpad/db";
@@ -50,13 +50,18 @@ function namedChains(c: Context<AppEnv>): EvmChainConfig[] {
 // ---------------------------------------------------------------------------------------------------------- contracts
 
 /** Our contracts that every deployment has, with their ABIs from the contracts' own build and what each does. */
-const OURS: { name: string; key: keyof Pick<EvmChainConfig, "factory" | "hook" | "registry" | "keys" | "taxVault" | "distributor">; abi: Abi; role: string }[] = [
-  { name: "StokerFactory", key: "factory", abi: stokerFactoryAbi as Abi, role: "Launches a coin: creates it, opens its pool and places the whole sold supply in it, locked." },
-  { name: "StokerHook", key: "hook", abi: stokerHookAbi as Abi, role: "Sits in every coin's pool: takes the fees and the tax in each trade, records each share as a Credit, and records Graduation." },
-  { name: "QuoteRegistry", key: "registry", abi: quoteRegistryAbi as Abi, role: "Lists the Quote Assets a coin can be paired with, each with its start price, Graduation multiple and Referrer Fee cap." },
-  { name: "StokerKeys", key: "keys", abi: stokerKeysAbi as Abi, role: "Names the Admin and the three server keys, each handed over in two steps." },
-  { name: "TaxVault", key: "taxVault", abi: taxVaultAbi as Abi, role: "Receives each coin's tax and Opening Fee and turns them into the Reward Burn, Support Liquidity and the holders' part." },
-  { name: "Distributor", key: "distributor", abi: distributorAbi as Abi, role: "Holds each coin's tax for its holders and pays each Reward Round, never more than that coin's own." },
+const OURS: { name: string; address: (x: EvmChainConfig) => Address; abi: Abi; role: string }[] = [
+  { name: "StokerFactory", address: (x) => x.factory, abi: stokerFactoryAbi as Abi, role: "Launches a coin: creates it, opens its pool and places the whole sold supply in it, locked." },
+  { name: "StokerHook", address: (x) => x.hook, abi: stokerHookAbi as Abi, role: "Sits in every coin's pool: takes the fees and the tax in each trade, records each share as a Credit, and records Graduation." },
+  { name: "QuoteRegistry", address: (x) => x.registry, abi: quoteRegistryAbi as Abi, role: "Lists the Quote Assets a coin can be paired with, each with its start price, Graduation multiple and Referrer Fee cap." },
+  { name: "StokerKeys", address: (x) => x.keys, abi: stokerKeysAbi as Abi, role: "Names the Admin and the three server keys, each handed over in two steps." },
+  { name: "TaxVault", address: (x) => x.taxVault, abi: taxVaultAbi as Abi, role: "Receives each coin's tax and Opening Fee and turns them into the Reward Burn, Support Liquidity and the holders' part." },
+  { name: "Distributor", address: (x) => x.distributor, abi: distributorAbi as Abi, role: "Holds each coin's tax for its holders and pays each Reward Round, never more than that coin's own." },
+  // The three Creator Earnings Destinations a launch may name (#248): every deployment has them, and the contracts
+  // page listed none until the rehearsal (#257).
+  { name: "HoldersDestination", address: (x) => x.destinations.holders, abi: holdersDestinationAbi as Abi, role: "Takes the Creator earnings of a coin that pays them to its holders, and hands them to the Distributor, which pays them in Reward Rounds." },
+  { name: "BurnDestination", address: (x) => x.destinations.burn, abi: burnDestinationAbi as Abi, role: "Takes the Creator earnings of a coin that buys itself back, and hands them to the Tax Vault, which buys the coin and burns it." },
+  { name: "LiquidityDestination", address: (x) => x.destinations.liquidity, abi: liquidityDestinationAbi as Abi, role: "Takes the Creator earnings of a coin that deepens its pool, and hands them to the Tax Vault as Support Liquidity, locked for good." },
 ];
 /** The contracts every Launch gets one of its own: their ABIs, with no address of their own on the list. */
 const PER_COIN: { name: string; abi: Abi }[] = [
@@ -67,7 +72,7 @@ const PER_COIN: { name: string; abi: Abi }[] = [
 function contractsOf(x: EvmChainConfig): EvmChainContracts {
   const p = x.profile;
   const abiPath = (name: string) => `/v1/chains/${x.chain}/contracts/${name}/abi`;
-  const ours: EvmContract[] = OURS.map((o) => ({ name: o.name, role: o.role, address: x[o.key], source: sourceOf(p, x[o.key]), abi: abiPath(o.name) }));
+  const ours: EvmContract[] = OURS.map((o) => ({ name: o.name, role: o.role, address: o.address(x), source: sourceOf(p, o.address(x)), abi: abiPath(o.name) }));
   const u = p.uniswap;
   const uniswap: EvmContract[] = [
     { name: "PoolManager", role: "Uniswap v4's one contract that holds every pool, ours among them.", address: u.poolManager },

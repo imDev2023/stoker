@@ -144,8 +144,15 @@
         // Devnet has no Jupiter: SOL and devnet USDC are priced by hand, and nothing routes a buy paid with SOL.
         "PRICE_SOURCE": "static",
         "SOL_ROUTE_SOURCE": "none",
-        "QUOTE_PRICES_USD": "{\"So11111111111111111111111111111111111111112\":\"150\",\"USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT\":\"1\"}",
-        "QUOTE_TOKEN_LIST": "{\"So11111111111111111111111111111111111111112\":{\"verified\":true,\"liquidityUsd\":2500000000},\"USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT\":{\"verified\":true,\"liquidityUsd\":900000000}}"
+        "QUOTE_PRICES_USD": "{\"So11111111111111111111111111111111111111112\":\"150\",\"USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT\":\"1\",\"7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs\":\"3000\"}",
+        "QUOTE_TOKEN_LIST": "{\"So11111111111111111111111111111111111111112\":{\"verified\":true,\"liquidityUsd\":2500000000},\"USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT\":{\"verified\":true,\"liquidityUsd\":900000000}}",
+        // The EVM rehearsal (#257): testnet 46630's set, its block copied from packages/evm/deployments/46630.json (the
+        // lint holds it to the record), with the testnet's stand-in TSLA and the rehearsal's RUSD offered beside ETH.
+        // The chain's public RPC carries no key, so it is a plain var here; mainnet's is the secret ROBINHOOD_RPC_URL.
+        // It answers an eth_getLogs of 100,000 blocks (measured 2026-11-30), so a run reads 20,000 at a time.
+        // The Keeper, ladder and round keys are the owner's to write as secrets (ROBINHOOD_KEEPER_KEY and the others).
+        "EVM_DEPLOYMENTS": "[{\"chain\":\"robinhood-testnet\",\"factory\":\"0x4376741dC70084Bc9c22936C73fE8c44c0136C2f\",\"hook\":\"0x57E6071f6646d617E2e2B29BdBd5d78b284d2AEc\",\"registry\":\"0x5336a1De559AD7e7A16730BCC2624265c5eB1043\",\"keys\":\"0x878Af4E1FB407Dc96CeF4E194FDbe4B08B96FBc0\",\"taxVault\":\"0x652C63cAAAE8D39dd2B8463864C82Bd55fd52607\",\"distributor\":\"0x309289C333dDFcCF27584D9cc08AA29fA63e0062\",\"fromBlock\":158948001,\"destinations\":{\"holders\":\"0xd8CC5fCf525b2b33082C9F6a9B5DA578986A9a99\",\"burn\":\"0x937e7A966A1200368eaCB562d05f6588c156E037\",\"liquidity\":\"0xf7B3016619353bF59E532eDcAacA16ed4D512760\"},\"quotes\":[\"0xC9f9c86933092BbbfFF3CCb4b105A4A94bf3Bd4E\",\"0xeBCB620EA668E929C5b5f2291CB2f41f7a8D4dBE\"],\"logBlockRange\":20000}]",
+        "ROBINHOOD_RPC_URL": "https://rpc.testnet.chain.robinhood.com"
       },
       "triggers": { "crons": ["* * * * *", "*/5 * * * *", "15 * * * *", "*/10 * * * *", "45 * * * *"] },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "2efc4f50e7fc42c5aba3d523b1d5e096" }],

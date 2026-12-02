@@ -312,7 +312,7 @@ export function EvmEarningsChoice({ options: o, coin, labelId }: { options: EvmL
           <OptionRow key={destination} name="earnings-destination" value={destination} checked={o.earningsDestination === destination} onChange={() => o.setEarningsDestination(destination)}>
             <span className={styles.choice}>
               <b>{DESTINATION_NAMES[destination]}</b>{" "}
-              <span className={styles.choiceLine}>{destinationChoiceLine(destination, coinLabel, quoteLabel)}</span>
+              <span className={styles.choiceLine}>{destinationChoiceLine(destination, coinLabel, quoteLabel, "evm")}</span>
             </span>
           </OptionRow>
         ))}

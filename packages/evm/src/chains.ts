@@ -111,13 +111,44 @@ export const ROBINHOOD_CHAIN: EvmChainProfile = {
   },
 };
 
+/**
+ * Robinhood Chain's testnet, 46630, where the rehearsal runs (#251, #257). The API and the site call it `robinhood`, as
+ * the devnet rehearsal calls Solana's devnet `solana`: a deployment names this profile by its network
+ * (`"chain": "robinhood-testnet"` in `EVM_DEPLOYMENTS`, as `deployments/46630.json` has it), and everything else about
+ * the chain is the same. Uniswap v4's core, the V4 Quoter, StateView, Permit2 and Universal Router v2.1.1 are at their
+ * mainnet addresses there; v2.1.2 and Uniswap's v2 and v3 factories are not deployed (the knowledge base's
+ * `57-quote-assets-protocol-fee-router-testnet.md`, section 5). Its ETH has no price of its own, so it is valued as
+ * Ether, as devnet SOL is valued as SOL.
+ */
+export const ROBINHOOD_TESTNET: EvmChainProfile = {
+  ...ROBINHOOD_CHAIN,
+  name: "Robinhood Chain Testnet",
+  chainId: 46630,
+  explorer: "https://explorer.testnet.chain.robinhood.com",
+  walletRpcUrl: "https://rpc.testnet.chain.robinhood.com",
+  uniswap: { ...ROBINHOOD_CHAIN.uniswap, v2Factory: null, v3Factory: null },
+};
+
 export const EVM_CHAINS = { robinhood: ROBINHOOD_CHAIN } as const;
 export type EvmChain = keyof typeof EVM_CHAINS;
 export const isEvmChain = (chain: string): chain is EvmChain => Object.hasOwn(EVM_CHAINS, chain);
 
+/**
+ * Every network a deployment may name (#257): each chain's own, under the chain's name, and its testnets. The API stores
+ * and answers the profile's `chain`; the network only picks the facts (the chain id, the explorer, the wallet's RPC).
+ */
+export const EVM_NETWORKS = { robinhood: ROBINHOOD_CHAIN, "robinhood-testnet": ROBINHOOD_TESTNET } as const satisfies Record<string, EvmChainProfile>;
+export type EvmNetwork = keyof typeof EVM_NETWORKS;
+export const isEvmNetwork = (network: string): network is EvmNetwork => Object.hasOwn(EVM_NETWORKS, network);
+
 /** One deployment of our contracts on an EVM chain, as an API is configured with it. */
 export type EvmDeployment = {
   chain: EvmChain;
+  /**
+   * The network the deployment is on, when it is not the chain's own: a testnet (#257). `EVM_DEPLOYMENTS` names it as
+   * the deployment's `chain` (`robinhood-testnet`), and the API reads the chain from its profile.
+   */
+  network?: EvmNetwork;
   factory: Address;
   hook: Address;
   registry: Address;

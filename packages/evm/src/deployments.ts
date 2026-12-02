@@ -8,7 +8,8 @@
  * `contracts/script/deploy.sh` writes it (its `api_block`) and `deploy.sh <chain> record` has put it into each record.
  * The lint (`scripts/evm-deployments.mjs`) fails when a record in the folder is not named here.
  *
- * Nothing imports this yet: reading a deployment from its record is #257's, and the index does not export it.
+ * Nothing imports this: an API is given a record's block in `EVM_DEPLOYMENTS` (the devnet rehearsal's is in
+ * `apps/api/wrangler.jsonc`, held to testnet 46630's record by the lint, #257), and the index does not export it.
  */
 import type { EvmDeployment } from "./chains";
 import robinhoodTestnet from "../deployments/46630.json";
@@ -21,7 +22,7 @@ type Published<T> = T extends number ? number : T extends string ? string : { [K
 /**
  * What a published block must carry: every field `EvmDeployment` requires, the Creator Earnings Destinations' block
  * with its three addresses among them (#254). A JSON file's addresses are plain strings, and its chain may be one the
- * API has no profile for yet (the testnet's, which is #257's).
+ * API reads as another (the testnet's, `robinhood-testnet`, is read as `robinhood`, #257).
  */
 type PublishedBlock = { [K in RequiredKey<EvmDeployment>]: Published<EvmDeployment[K]> };
 

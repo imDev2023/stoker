@@ -203,7 +203,12 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
   const requests = { made: 0 };
   const client = evmClient(c, () => void requests.made++);
   const started = Date.now();
-  const head = await client.getBlock({ blockTag: "latest" });
+  const [head, chainId] = await Promise.all([client.getBlock({ blockTag: "latest" }), client.getChainId()]);
+  // A deployment of a testnet read through the chain's own RPC, or the other way round, would find none of its
+  // contracts' events and say nothing (#257): the RPC must answer for the deployment's network.
+  if (chainId !== c.profile.chainId) {
+    throw new Error(`${c.chain.toUpperCase()}_RPC_URL answers for chain ${chainId}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
+  }
   const times = new Map<bigint, Date>([[head.number, new Date(Number(head.timestamp) * 1000)]]);
   const [cursor] = await db.select().from(chainCursors).where(and(eq(chainCursors.chain, c.chain), eq(chainCursors.factory, c.factory))).limit(1);
   // The deployment's setting is the ceiling, and what was remembered under another setting is forgotten.

@@ -6,7 +6,7 @@ import { getEvmRewardClaims, getPlatform, getWalletRewards } from "@/lib/api";
 import { CHAIN_NAMES, isEvm } from "@/lib/chains";
 import { visitorChains } from "@/lib/visitorChains";
 import { EvmRewardClaim } from "@/components/EvmRewardClaim";
-import { explorerUrl, formatUnits, formatUtc, shortAddress } from "@/lib/format";
+import { explorerUrl, formatSmallAmount, formatUtc, shortAddress } from "@/lib/format";
 import { countedMore, payoutWeightBps, weightMultiple } from "@/lib/holding";
 import styles from "../page.module.css";
 import { Address } from "@/components/Address";
@@ -25,6 +25,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const NATIVE = "0x0000000000000000000000000000000000000000";
+
+/**
+ * Where a holder's claim stands, in words. A round stays in the API's `delay` until the Keeper pays it, so a round whose
+ * Round Delay has ended is said to be paying, with the holder's own claim beside it, never "in its Round Delay" (#257).
+ */
+function claimWords(c: { status: string; roundStatus: string; payableAt: string | null }) {
+  if (c.status === "paid") return "paid";
+  if (c.roundStatus === "cancelled") return "cancelled";
+  const open = c.payableAt !== null && Date.parse(c.payableAt) <= Date.now();
+  return (c.roundStatus === "delay" || c.roundStatus === "posting") && !open ? "in its Round Delay" : "paying";
+}
 
 export default async function WalletRewardsPage({ params }: Props) {
   const { wallet } = await params;
@@ -69,7 +80,7 @@ export default async function WalletRewardsPage({ params }: Props) {
                     " · paying"
                   )}
                 </span>
-                <span className={`mono ${styles.amount}`}>{formatUnits(r.amount, r.payout.decimals, Math.min(r.payout.decimals, 4))} {r.payout.symbol}</span>
+                <span className={`mono ${styles.amount}`}>{formatSmallAmount(r.amount, r.payout.decimals, Math.min(r.payout.decimals, 4))} {r.payout.symbol}</span>
               </li>
             ))}
           </ul>
@@ -109,7 +120,7 @@ async function EvmWalletRewards({ wallet }: { wallet: string }) {
               <li key={`${c.chain}-${c.round}`} className={c.status === "paid" ? "" : styles.pending} data-round={c.round}>
                 <span>
                   <Link href={`/coin/${c.coin}`}>{c.symbol}</Link> · {c.source === "earnings" ? "Creator's earnings, round " : "round "}
-                  {c.round} · {c.status === "paid" ? "paid" : c.roundStatus === "cancelled" ? "cancelled" : c.roundStatus === "delay" || c.roundStatus === "posting" ? "in its Round Delay" : "paying"}
+                  {c.round} · {claimWords(c)}
                   {c.status !== "paid" && c.roundStatus !== "cancelled" && (
                     <>
                       {" "}·{" "}
@@ -118,7 +129,7 @@ async function EvmWalletRewards({ wallet }: { wallet: string }) {
                   )}
                 </span>
                 <span className={`mono ${styles.amount}`}>
-                  {formatUnits(c.amount, c.asset.decimals, Math.min(c.asset.decimals, 4))} {c.asset.address === NATIVE ? "ETH" : shortAddress(c.asset.address)}
+                  {formatSmallAmount(c.amount, c.asset.decimals, Math.min(c.asset.decimals, 4))} {c.asset.address === NATIVE ? "ETH" : shortAddress(c.asset.address)}
                 </span>
               </li>
             ))}

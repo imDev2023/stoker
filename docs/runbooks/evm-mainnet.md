@@ -8,7 +8,7 @@ The contracts have not been audited by an independent firm (ADR 0030); `contract
 
 Each of these is a condition, not advice.
 
-- The rehearsal on testnet 46630 has run whole and its transactions are on #251.
+- The rehearsal on testnet 46630 has run whole: the contracts' on #251, and through the site on #257.
 - #250 is answered: Robinhood has said what the site may show.
 - The API's two alarms exist (#254, #255) and the EVM Indexer is on (#279 closed): the API recomputes every posted Round Root and wakes the owner on a mismatch, and it alarms on a `CreatorTierRaised` its own job did not send.
   Without the first, the Guard's 24 hours protect nothing.
@@ -139,3 +139,46 @@ The launch form offers only this deployment's three Destination addresses, from 
 - **A defect in a contract.**
   Nothing can be paused or upgraded.
   The Admin delists every asset, which stops new Launches; coins already launched trade on, and a new deployment serves later ones.
+
+## 8. The go-live checklist for Robinhood Chain mainnet (#257)
+
+Written at the end of the testnet rehearsal of 2026-11-30, whose record is on #257.
+Everything here is the owner's: no agent deploys production, sends a mainnet transaction or writes a Worker secret.
+Each step is done in this order, and each is checked before the next; the checks are an agent's to run afterwards and to record on #257.
+
+1. **#250 is answered.**
+   Robinhood has said whether the site may name the chain beside each Launch, and the answer is recorded on #250.
+   Until it is, the site names the chain in plain text only, as it does now (ADR 0028).
+2. **Every rehearsal finding that touches custody or a payment is closed** (the list is #257's record): #313 at least, since without it a coin that stops trading after its hour never graduates and what starts at Graduation (its Creator Lock's clock among them) waits on someone's call; and #315, since on a live chain many coins name one Destination, and with two of them the Ledger missed a coin's Creator share.
+   The PR of the rehearsal's fixes has landed and the devnet rehearsal has been redeployed from `main` with it.
+3. **The Admin's hardware wallet address is in the settings** (#251).
+   Read off the device's own screen, compared character by character, and written as `admin` in `contracts/script/config/robinhood.json` by a PR.
+   The deployment refuses to run while it is the zero address.
+4. **The deployment** (sections 0 to 4 above): `script/deploy.sh robinhood fork` on the day, then `script/deploy.sh robinhood live` with the deployer's key file.
+   Check: the script's own checks pass on the chain and it publishes `packages/evm/deployments/4663.json`; a PR adds the file to `packages/evm/src/deployments.ts` (the lint refuses it otherwise).
+   Check: `script/verify.sh robinhood` says `verified` nine times, or the `blockscout-verify` skill's browser route reads `is_verified` for all nine; the contracts page then links each one.
+   Check: an agent reads `keys.admin()` and compares it with the device's address, and the owner compares it with the device's screen.
+5. **The three server keys** (section 5): the Admin proposes the round key, the ladder key and the Keeper from the hardware wallet, and each key accepts.
+   Check: `script/deploy.sh robinhood check keys` passes, and no server key is the Admin, the deployer or another's.
+6. **The Worker secrets on `stoker-api`**, each a 32-byte hex private key, set by the owner with `wrangler secret put --env production`: `ROBINHOOD_ROUND_KEY`, `ROBINHOOD_LADDER_KEY` and `ROBINHOOD_KEEPER_KEY`.
+   The names are the API's own (`apps/api/src/chains/evm/config.ts`: `<CHAIN>_ROUND_KEY`, `<CHAIN>_LADDER_KEY`, `<CHAIN>_KEEPER_KEY`).
+   Check: `GET /v1/operator/evm-keys` shows each address as held by the API, and each is the address StokerKeys names.
+7. **The RPC for the EVM Indexer** (#279's tier, the owner's choice): `ROBINHOOD_RPC_URL` as a Worker secret on `stoker-api`, since a provider's URL carries its key.
+   It must answer for chain 4663: the Indexer refuses an RPC that answers for another chain (#257), and its first run says so in the `indexer` job's error.
+   On devnet the testnet's public RPC is a plain var of the same name; on production it is a secret, never both under one name.
+   The tier must take `eth_getLogs` over the deployment's `logBlockRange` (10 blocks on Alchemy's free tier, the default) at the chain's pace.
+8. **`ALERT_WEBHOOK_URL` pages someone** (#255).
+   It is set on `stoker-api` (2026-10-14), but a chat channel that nobody is woken by protects nothing: a `round_root_mismatch` gives the Guard the Round Delay, 24 hours on mainnet, to call `cancelRoot`.
+   Check: the owner sends a test alert to the webhook and is woken by it.
+9. **The Listings** (section 6): the first Quote Assets with their Opening Values, Graduation multiples and Referrer Fee caps, each sent by the Admin.
+   Check: `registry.listingOf(asset)` reads each one back, and `GET /v1/chains/robinhood/launch-options` on the API lists exactly those.
+10. **The Keeper is funded** with ETH above `keeperMinBalance` (0.01 ETH unless the deployment sets it), or the `keeper_low` alert opens and no Volume Rebate is paid.
+11. **`EVM_DEPLOYMENTS` on production**: a PR puts `4663.json`'s `evmDeployment` block into `env.production.vars` of `apps/api/wrangler.jsonc`, with the Quote Assets of step 9 in its `quotes`.
+    The lint holds the block to the record; the devnet block is the model.
+    The API is deployed first (`wrangler deploy --env production`, the owner's), then checked: `GET /v1/chains` lists Robinhood Chain with chain id 4663 and the Indexer's head, `GET /v1/contracts` lists the nine contracts, and the operator view shows no `indexer_behind` alert after ten minutes.
+12. **The site**, after the API: the production web is built first with `NEXT_PUBLIC_PREVIEW_CHAINS=robinhood`, so only a browser that opened `?chains=preview` sees the chain, and the owner looks at every EVM page that way.
+    Then it is built with `NEXT_PUBLIC_CHAINS=solana,robinhood` and deployed again.
+    Check: the disclaimer names Switzerland, every EVM page carries the unaudited statement, and `/contracts` links each verified source.
+13. **The first coin on mainnet**: a standard coin launched and traded through the site, and its Creator's share arriving by a Payout Call (#257's acceptance criteria); an agent records each transaction on #257.
+
+What the rehearsal leaves for the owner beside these: a Budget Table version with a share for `rebates` before any Volume Rebate is paid (the main runbook, section 17); the Reward Rounds' version 2 before the first Reward Launch (section 6 there).

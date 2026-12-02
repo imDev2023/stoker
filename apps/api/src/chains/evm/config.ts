@@ -1,5 +1,5 @@
 import type { Hex } from "viem";
-import { checksum, EVM_CHAINS, isEvmChain, type EvmChainProfile, type EvmDeployment } from "@launchpad/evm";
+import { checksum, EVM_NETWORKS, isEvmNetwork, type EvmChainProfile, type EvmDeployment } from "@launchpad/evm";
 import type { Bindings, Config } from "../../env";
 
 /**
@@ -21,7 +21,10 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 function deployment(raw: unknown, i: number): EvmDeployment {
   const d = raw as Record<string, unknown>;
   const fail = (what: string) => new Error(`EVM_DEPLOYMENTS[${i}]: ${what}`);
-  if (typeof d?.chain !== "string" || !isEvmChain(d.chain)) throw fail(`chain must be one of ${Object.keys(EVM_CHAINS).join(", ")}`);
+  // A testnet is named by its network (`robinhood-testnet`), and its coins are the chain's (#257).
+  if (typeof d?.chain !== "string" || !isEvmNetwork(d.chain)) throw fail(`chain must be one of ${Object.keys(EVM_NETWORKS).join(", ")}`);
+  const network = d.chain;
+  const chain = EVM_NETWORKS[network].chain;
   const addr = (key: string) => {
     const v = d[key];
     if (typeof v !== "string" || !ADDRESS.test(v)) throw fail(`${key} must be an address`);
@@ -59,7 +62,7 @@ function deployment(raw: unknown, i: number): EvmDeployment {
     destinations, behindAlertSeconds: positive("behindAlertSeconds"),
     ...(keeperMinBalance !== undefined ? { keeperMinBalance } : {}), ...(gasCeiling !== undefined ? { gasCeiling } : {}),
     ...(keeperMinLamports !== undefined ? { keeperMinLamports } : {}),
-    chain: d.chain, factory: addr("factory"), hook: addr("hook"), registry: addr("registry"), keys: addr("keys"), taxVault: addr("taxVault"), distributor: addr("distributor"),
+    chain, ...(network !== chain ? { network } : {}), factory: addr("factory"), hook: addr("hook"), registry: addr("registry"), keys: addr("keys"), taxVault: addr("taxVault"), distributor: addr("distributor"),
     fromBlock: d.fromBlock as number, logBlockRange: positive("logBlockRange"), maxRangesPerRun: positive("maxRangesPerRun"), maxRunSeconds: positive("maxRunSeconds"),
     maxRequestsPerRun: positive("maxRequestsPerRun"), maxVaultCoins: positive("maxVaultCoins"), retryRuns: positive("retryRuns"), retryRunsUnclear: positive("retryRunsUnclear"),
   };
@@ -67,7 +70,8 @@ function deployment(raw: unknown, i: number): EvmDeployment {
 
 /**
  * The EVM chains this deployment of the API reads (#252), from `EVM_DEPLOYMENTS`: none unless it is set, so the mainnet
- * API and the devnet rehearsal read Solana alone until a deployment of the contracts exists (#251). Each chain's RPC is
+ * API reads Solana alone until a deployment of the contracts exists there (#251); the devnet rehearsal reads testnet
+ * 46630's (#257), named `robinhood-testnet` and read as `robinhood`, with its secrets under that name (`ROBINHOOD_RPC_URL`). Each chain's RPC is
  * the secret `<CHAIN>_RPC_URL` (`ROBINHOOD_RPC_URL`), whose key is never logged; a deployment without one is refused.
  */
 export function evmChains(env: Bindings): EvmChainConfig[] {
@@ -81,7 +85,7 @@ export function evmChains(env: Bindings): EvmChainConfig[] {
   return deployments.map((d) => {
     const rpcUrl = (env as unknown as Record<string, string | undefined>)[`${d.chain.toUpperCase()}_RPC_URL`];
     if (!rpcUrl) throw new Error(`EVM_DEPLOYMENTS names ${d.chain}, but ${d.chain.toUpperCase()}_RPC_URL is not set`);
-    return { ...d, profile: EVM_CHAINS[d.chain], rpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`),
+    return { ...d, profile: EVM_NETWORKS[d.network ?? d.chain], rpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`),
       roundKey: serverKey(env, `${d.chain.toUpperCase()}_ROUND_KEY`),
     };
   });
