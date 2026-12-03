@@ -2,7 +2,7 @@
 // what a wallet would ask, sends exactly what it answers with a real key, and reads the result back from the chain.
 // The fork needs ROBINHOOD_RPC_URL; without it the stack has no EVM side and these tests skip by name.
 import { describe, expect, inject, test } from "vitest";
-import { decodeFunctionData, erc20Abi, parseAbi, type Address, type Hex } from "viem";
+import { erc20Abi, parseAbi, type Address, type Hex } from "viem";
 import { LaunchList } from "@launchpad/contract";
 import { NATIVE, ROBINHOOD_CHAIN, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
 import { env, launchedCoin, uniqueTag } from "./client";
@@ -290,24 +290,19 @@ describe.skipIf(!hasEvm)("EVM launch: prepared by the API, sent by the Creator's
     expect(await termsOf(stoke.p.pool)).toMatchObject({ launchType: 2, taxBps: 200, burnShareBps: 0, liquidityShareBps: 10_000, payoutAsset: 0 });
   });
 
-  test("a Creator Earnings Destination the form chooses is the deployment's own contract in the launch it prepares, and a Stoke Launch never pays holders (#257)", async () => {
+  test("a Creator Earnings Destination the form chooses is the deployment's own contract on the chain, and a Stoke Launch never pays holders (#257)", async () => {
     const creator = await evmWallet();
     const { destinations } = evm()!;
-    // Read from the prepared transaction, never sent: a coin on the shared stack naming a Destination changes what the
-    // Destinations' tests in evm-jobs.test.ts read of them (#315).
-    const destinationOf = (data: string) => {
-      const { functionName, args } = decodeFunctionData({ abi: stokerFactoryAbi, data: data as Hex });
-      expect(functionName).toBe("launch");
-      return (args[0] as { creatorDestination: Address }).creatorDestination;
-    };
+    // Sent, so the coins stay on the shared stack naming the Destinations, as many coins name each one on a live chain:
+    // the Destinations' tests in evm-jobs.test.ts read their own coins' shares beside them (#315).
     for (const kind of ["holders", "burn", "liquidity"] as const) {
-      const p = await prepared({ creator: creator.address, earningsDestination: kind });
-      expect(p).toMatchObject({ step: "launch", terms: { earningsDestination: kind } });
-      expect(destinationOf(p.transaction!.data)).toBe(destinations[kind]);
+      const l = await launchThroughApi(creator, { creator: creator.address, earningsDestination: kind });
+      expect(l.p.terms).toMatchObject({ earningsDestination: kind });
+      expect(await termsOf(l.p.pool)).toMatchObject({ creatorDestination: destinations[kind] });
     }
-    // The wallet is the zero address, which the factory reads as the Creator's own.
-    const own = await prepared({ creator: creator.address, earningsDestination: "wallet" });
-    expect(destinationOf(own.transaction!.data)).toBe(NATIVE);
+    // The wallet is still the zero address the factory reads as the Creator's own.
+    const own = await launchThroughApi(creator, { creator: creator.address, earningsDestination: "wallet" });
+    expect(await termsOf(own.p.pool)).toMatchObject({ creatorDestination: creator.address });
     expect(await refusal({ creator: creator.address, liquidityTax: "200", earningsDestination: "holders" })).toMatchObject({ status: 400, error: expect.stringMatching(/pays its holders nothing/) });
   });
 
