@@ -304,7 +304,7 @@ export async function runKeeper(apiUrl = env().apiUrl) {
   const run = await runApiJob("keeper", apiUrl);
   if (run.status !== "succeeded") throw new Error(`keeper run ${run.status}: ${run.error}`);
   await runIndexer(apiUrl);
-  return run.summary.chains[0] as { paid: { asset: string; owners: number; hash: string }[]; support: { coin: string; hash: string }[]; burned: { coin: string; hash: string }[]; applied: { coin: string; hash: string }[]; refused: { call: string; subject: string; reason: string }[] };
+  return run.summary.chains[0] as { paid: { asset: string; owners: number; hash: string }[]; support: { coin: string; hash: string }[]; burned: { coin: string; hash: string }[]; applied: { coin: string; hash: string }[]; graduated: { coin: string; hash: string }[]; refused: { call: string; subject: string; reason: string }[] };
 }
 
 /** One page of the Ledger, as anyone reads it. */
