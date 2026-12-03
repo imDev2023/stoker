@@ -177,17 +177,19 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     const wallet = clients().wallet(opener.key);
     const weth = await pub.readContract({ address: router, abi: routerAbi, functionName: "WETH" });
     const deadline = BigInt(Math.floor(Date.now() / 1000)) + 10n ** 9n;
-    await pub.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: l.coin, abi: erc20Abi, functionName: "approve", args: [router, coins] }) });
-    await pub.waitForTransactionReceipt({
-      hash: await wallet.writeContract({ address: router, abi: routerAbi, functionName: "addLiquidityETH", args: [l.coin, coins / 2n, 0n, 0n, opener.address, deadline], value: 10n ** 17n }),
-    });
+    // Each step's receipt is checked, so a revert names the step it came from and why.
+    const landed = async (step: string, hash: Hex) => {
+      const receipt = await pub.waitForTransactionReceipt({ hash });
+      expect(receipt.status, receipt.status === "success" ? "" : `${step}: ${await whyReverted(hash)}`).toBe("success");
+      return receipt;
+    };
+    await landed("approve", await wallet.writeContract({ address: l.coin, abi: erc20Abi, functionName: "approve", args: [router, coins] }));
+    await landed("addLiquidityETH", await wallet.writeContract({ address: router, abi: routerAbi, functionName: "addLiquidityETH", args: [l.coin, coins / 2n, 0n, 0n, opener.address, deadline], value: 10n ** 17n }));
     const buyer = await evmWallet();
     const before = await balanceOf(l.coin, buyer.address);
-    const swap = await pub.waitForTransactionReceipt({
-      hash: await clients().wallet(buyer.key).writeContract({ address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, l.coin], buyer.address, deadline], value: 10n ** 16n }),
-    });
-    // It reverted once in three local runs of 2026-11-29 (the review of PR #307), never in CI: the reason is kept for the next.
-    expect(swap.status, swap.status === "success" ? "" : await whyReverted(swap.transactionHash)).toBe("success");
+    // It reverted once in three local runs of 2026-11-29 (the review of PR #307) and once in CI on PR #318, whose replay
+    // at the block before lost the reason: the reason is kept for the next.
+    const swap = await landed("swapExactETHForTokens", await clients().wallet(buyer.key).writeContract({ address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, l.coin], buyer.address, deadline], value: 10n ** 16n }));
     const outside = (await balanceOf(l.coin, buyer.address)) - before;
     await runIndexer();
 
