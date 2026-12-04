@@ -5,12 +5,13 @@
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { erc20Abi, type Address, type Hex } from "viem";
 import { BudgetsPage, EvmKeysPage, LaunchSummary, Revenue } from "@launchpad/contract";
-import { NATIVE, stokerHookAbi } from "@launchpad/evm";
+import { burnDestinationAbi, NATIVE, stokerHookAbi } from "@launchpad/evm";
 import { deploymentOf, freePort, startApi, startRpcStandIn, type RpcStandIn } from "@launchpad/stack";
 import { env } from "./client";
 import {
-  balanceOf, clients, evm, evmWallet, launchCoin, ledgerOf, operatorAlerts, runApiJob, runIndexer, runKeeper, swapExactIn, swapExactOut, type EvmLaunch,
+  balanceOf, clients, evm, evmWallet, exactInCall, launchCoin, ledgerOf, operatorAlerts, runApiJob, runIndexer, runKeeper, swapExactIn, swapExactOut, type EvmLaunch,
 } from "./evm";
+import { afterOpeningFee } from "./evm-trade-helpers";
 
 const hasEvm = inject("harness").evm !== null;
 const operator = () => ({ authorization: `Bearer ${env().operatorToken}` });
@@ -171,6 +172,96 @@ describe.skipIf(!hasEvm)("EVM chain: the Tax Vault's calls and the Destinations'
     expect(first.next).not.toBeNull();
     expect((await fetch(`${env().apiUrl}/v1/ledger?chain=robinhood&limit=1&before=${first.next}`)).status).toBe(200);
   });
+});
+
+describe.skipIf(!hasEvm)("EVM chain: one Destination named by many coins (#315)", () => {
+  /** A coin's own Ledger, as anyone reads it. */
+  const coinLedger = async (coin: Address) =>
+    ((await api(`/v1/launches/${coin}/ledger?limit=100`)) as { entries: { kind: string; destination: string; amount: string; signature: string }[] }).entries;
+  const sumOf = (entries: { amount: string }[]) => entries.reduce((sum, x) => sum + BigInt(x.amount), 0n);
+
+  test("a Destination paid before the Indexer has read its coins' trades still shows each coin its own share, on its own Ledger", async () => {
+    const burn = evm()!.destinations.burn;
+    // An older coin naming the Destination that never trades, as another file can leave one on the shared stack, and
+    // two that do: a live chain has many coins naming one Destination, whose Credit the hook keeps as one.
+    const idle = await launchCoin(await evmWallet(), { destination: burn });
+    const first = await launchCoin(await evmWallet(), { destination: burn });
+    const second = await launchCoin(await evmWallet(), { destination: burn });
+    await runIndexer();
+    await afterOpeningFee([first, second]);
+    const trader = await evmWallet(100n);
+    await swapExactIn(trader, first, "buy", 10n ** 17n);
+    await swapExactIn(trader, second, "buy", 3n * 10n ** 17n);
+
+    // The Keeper pays before the Indexer has read either trade: the first coin's call pulls both coins' Credits at once.
+    await clients().test.mine({ blocks: 40 });
+    const run = await runApiJob("keeper");
+    expect(run.status).toBe("succeeded");
+    const applied = (run.summary.chains[0] as { applied: { coin: string; hash: string }[] }).applied;
+    expect(applied.map((a) => a.coin)).toEqual(expect.arrayContaining([first.coin, second.coin]));
+    await runIndexer();
+    for (const l of [first, second]) {
+      const paidIn = await clients().public.readContract({ address: burn, abi: burnDestinationAbi, functionName: "appliedOf", args: [l.poolId] });
+      expect(paidIn).toBeGreaterThan(0n);
+      const entries = await coinLedger(l.coin);
+      // Every unit the Destination applied to the coin reached it as the coin's own Creator share, and no more.
+      expect(sumOf(entries.filter((x) => x.kind === "creator_credit" && x.destination === burn)), l.coin).toBe(paidIn);
+      expect(sumOf(entries.filter((x) => x.kind === "earnings_applied")), l.coin).toBe(paidIn);
+    }
+    expect((await coinLedger(idle.coin)).some((x) => x.kind === "creator_credit")).toBe(false);
+    // Nothing the Destination was paid is left on the Ledger with no coin.
+    const hashes = new Set(applied.map((a) => a.hash));
+    const unowned = (await ledgerOf("chain=robinhood&kind=creator_credit")).filter((x) => hashes.has(x.signature) && x.launch === null);
+    expect(unowned).toEqual([]);
+  }, 300_000);
+
+  test("a payment and a trade in one block: the payment is split by what the block logged before it, and the trade's share is paid whole after", async () => {
+    const burn = evm()!.destinations.burn;
+    const older = await launchCoin(await evmWallet(), { destination: burn });
+    const younger = await launchCoin(await evmWallet(), { destination: burn });
+    await runIndexer();
+    await afterOpeningFee([older, younger]);
+    const trader = await evmWallet(100n);
+    await swapExactIn(trader, younger, "buy", 10n ** 17n);
+
+    // One block, as a live chain makes them: anyone applies the younger coin's earnings, which pays the Destination its
+    // Credit, and then a smaller buy of the older coin credits the Destination again, after the payment.
+    const { public: pub, test: chain } = clients();
+    const wallet = clients().wallet(trader.key);
+    let hashes: Hex[];
+    await chain.setAutomine(false);
+    try {
+      const apply = await wallet.writeContract({ address: burn, abi: burnDestinationAbi, functionName: "applyEarnings", args: [younger.key], gas: 1_000_000n });
+      const buy = await wallet.writeContract(await exactInCall(older, "buy", 5n * 10n ** 16n));
+      hashes = [apply, buy];
+      await chain.mine({ blocks: 1 });
+    } finally {
+      await chain.setAutomine(true);
+    }
+    const [applied, bought] = await Promise.all(hashes.map((hash) => pub.waitForTransactionReceipt({ hash })));
+    expect([applied!.status, bought!.status]).toEqual(["success", "success"]);
+    expect(bought!.blockNumber).toBe(applied!.blockNumber);
+    expect(bought!.transactionIndex).toBeGreaterThan(applied!.transactionIndex);
+    await runIndexer();
+    // Read again once the buy is indexed, as every run reads its last blocks again and the operator's replay reads any:
+    // the payment splits as it did the first time, never counting the buy logged after it.
+    const replay = await fetch(`${env().apiUrl}/v1/operator/indexer/replay`, { method: "POST", headers: operator(), body: JSON.stringify({ chain: "robinhood", transaction: applied!.transactionHash }) });
+    expect(replay.status).toBe(200);
+
+    const appliedOf = (l: EvmLaunch) => clients().public.readContract({ address: burn, abi: burnDestinationAbi, functionName: "appliedOf", args: [l.poolId] });
+    const creditedTo = async (l: EvmLaunch) => sumOf((await coinLedger(l.coin)).filter((x) => x.kind === "creator_credit" && x.destination === burn));
+    expect(await appliedOf(younger)).toBeGreaterThan(0n);
+    expect(await creditedTo(younger)).toBe(await appliedOf(younger));
+    // The older coin's buy came after the payment: nothing of it was paid yet, so nothing of it is on its Ledger.
+    expect(await creditedTo(older)).toBe(0n);
+
+    // The Keeper's next run pays the older coin's share, which reaches its own Ledger whole.
+    const run = await runKeeper();
+    expect(run.applied.map((a) => a.coin)).toContain(older.coin);
+    expect(await appliedOf(older)).toBeGreaterThan(0n);
+    expect(await creditedTo(older)).toBe(await appliedOf(older));
+    expect(await creditedTo(younger)).toBe(await appliedOf(younger));
+  }, 300_000);
 });
 
 describe.skipIf(!hasEvm)("EVM chain: revenue, the Platform Net and the keys", () => {

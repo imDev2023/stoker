@@ -209,8 +209,10 @@ export async function uploadMetadata({ db, cfg, operations, bucket }: UploadDeps
 
 /** How many launched coins have an item uploaded, and how many still wait for one. */
 export async function uploadCounts(db: Db) {
-  const waiting = sql`exists (select 1 from ${metadataUploads} u where u.mint = ${launches.mint} and u.status = 'signed')`;
-  const done = sql`exists (select 1 from ${metadataUploads} u where u.mint = ${launches.mint} and u.status = 'uploaded')`;
+  // The coin named by its table: in a select of one table `${launches.mint}` is a bare `mint`, which inside the
+  // subquery is the upload's own, so every coin counted once any upload was signed (#315).
+  const waiting = sql`exists (select 1 from ${metadataUploads} u where u.mint = ${launches}.mint and u.status = 'signed')`;
+  const done = sql`exists (select 1 from ${metadataUploads} u where u.mint = ${launches}.mint and u.status = 'uploaded')`;
   const [row] = await db
     .select({ pending: sql<number>`count(*) filter (where ${waiting})::int`, uploaded: sql<number>`count(*) filter (where ${done} and not ${waiting})::int` })
     .from(launches);
