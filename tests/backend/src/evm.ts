@@ -261,12 +261,16 @@ const deadline = async () => (await clients().public.getBlock({ blockTag: "lates
  */
 export async function whyReverted(hash: Hex) {
   const pub = clients().public;
-  const tx = await pub.getTransaction({ hash });
+  const [tx, receipt] = await Promise.all([pub.getTransaction({ hash }), pub.getTransactionReceipt({ hash })]);
+  const used = `gas used ${receipt.gasUsed} of its limit ${tx.gas}`;
+  // Replayed on the latest block with the same gas, never on the block before it: once the fork has mined many blocks it
+  // keeps only the last few blocks' states, and a past block's call fails with "Invalid parameters" (PR #318's CI lost a
+  // reason that way). A reverted transaction changed nothing but its sender's nonce and balance.
   try {
-    await pub.call({ account: tx.from, to: tx.to!, data: tx.input, value: tx.value, blockNumber: tx.blockNumber! - 1n });
-    return `it replays without reverting (gas limit ${tx.gas})`;
+    await pub.call({ account: tx.from, to: tx.to!, data: tx.input, value: tx.value, gas: tx.gas, blockTag: "latest" });
+    return `it replays without reverting on the latest block (${used})`;
   } catch (e) {
-    return (e as Error).message.split("\n").slice(0, 3).join(" ");
+    return `${(e as Error).message.split("\n").slice(0, 3).join(" ")} (${used})`;
   }
 }
 
@@ -313,7 +317,7 @@ export async function runKeeper(apiUrl = env().apiUrl) {
   const run = await runApiJob("keeper", apiUrl);
   if (run.status !== "succeeded") throw new Error(`keeper run ${run.status}: ${run.error}`);
   await runIndexer(apiUrl);
-  return run.summary.chains[0] as { paid: { asset: string; owners: number; hash: string }[]; support: { coin: string; hash: string }[]; burned: { coin: string; hash: string }[]; applied: { coin: string; hash: string }[]; refused: { call: string; subject: string; reason: string }[] };
+  return run.summary.chains[0] as { paid: { asset: string; owners: number; hash: string }[]; support: { coin: string; hash: string }[]; burned: { coin: string; hash: string }[]; applied: { coin: string; hash: string }[]; graduated: { coin: string; hash: string }[]; refused: { call: string; subject: string; reason: string }[] };
 }
 
 /** One page of the Ledger, as anyone reads it. */

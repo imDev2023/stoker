@@ -3,14 +3,14 @@
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { erc20Abi, parseAbi, toFunctionSelector, type Address } from "viem";
 import { ChainList, CopyCheck, IndexerFailureList, IndexerReplay, LaunchList, LaunchSummary, OperatorOverview, PlatformStats, TradeList } from "@launchpad/contract";
-import { NATIVE, ROBINHOOD_CHAIN, taxVaultAbi } from "@launchpad/evm";
+import { NATIVE, ROBINHOOD_CHAIN, stokerHookAbi, taxVaultAbi } from "@launchpad/evm";
 import { migrateCurve } from "@launchpad/localnet";
 import {
   BURN_CRON, deployStoker, deploymentOf, FEE_COLLECTOR_CRON, freePort, GRADUATION_WATCH_CRON, QUOTE_REGISTRY_CRON, REWARD_ROUNDS_CRON, startApi, startRpcStandIn, startStack,
   type EvmStackEnv, type RpcStandIn, type StackEnv,
 } from "@launchpad/stack";
 import { connection, deliverWebhook, env, fundedWallet, launchedCoin, onStack, prepare, signAndSend, SOL, trade } from "./client";
-import { balanceOf, buyBoth, clients, onFork, SWAP_GAS, whyReverted, evmWallet, launchCoin, listQuote, operatorAlerts, runIndexer, swapExactIn } from "./evm";
+import { balanceOf, buyBoth, clients, evm, onFork, SWAP_GAS, whyReverted, evmWallet, launchCoin, listQuote, operatorAlerts, runIndexer, runKeeper, swapExactIn } from "./evm";
 
 const hasEvm = inject("harness").evm !== null;
 const operator = () => ({ authorization: `Bearer ${env().operatorToken}` });
@@ -527,4 +527,43 @@ describe.skipIf(!hasEvm || !process.env.ROBINHOOD_RPC_URL)("EVM chain: Graduatio
       for (const j of latest.jobs) expect(j.status, `${j.job}: ${j.error}`).toBe("succeeded");
     });
   }, 600_000);
+
+  test("a coin left above its Graduation Target with no trade after the Graduation Hold is graduated by the Keeper, at the hook's date (#313)", async () => {
+    await onStack(own.env, async () => {
+      const trader = await evmWallet(1_000n);
+      const l = await launchCoin(await evmWallet());
+      // Past the Opening Fee, then one buy well past twenty times the start price, and no trade after it: the hold runs
+      // from that buy's block, as the hook judges it, and only a swap or a call to `graduate` can record its end.
+      await clients().test.increaseTime({ seconds: 21 });
+      await clients().test.mine({ blocks: 1 });
+      const { receipt: last } = await swapExactIn(trader, l, "buy", 50n * 10n ** 18n);
+      const lastAt = (await clients().public.getBlock({ blockNumber: last.blockNumber })).timestamp;
+      const graduation = (view: "graduationOf" | "graduationNow") => clients().public.readContract({ address: evm()!.hook, abi: stokerHookAbi, functionName: view, args: [l.poolId] });
+      await runIndexer();
+
+      // Inside the hour, the Keeper asks the hook for nothing it would refuse.
+      const early = await runKeeper();
+      expect(early.refused.filter((r) => r.call === "graduate")).toEqual([]);
+
+      // An hour of the fork's time with nothing traded: the hook's own view has the hold run, and nothing has recorded it.
+      await clients().test.increaseTime({ seconds: 3_601 });
+      await clients().test.mine({ blocks: 1 });
+      expect((await graduation("graduationNow")).graduatedAt).toBe(lastAt + 3_600n);
+      expect((await graduation("graduationOf")).graduatedAt).toBe(0n);
+
+      // One Keeper run records it, at the hold's end whoever records it, and the Indexer reads it as it reads a swap's.
+      const run = await runKeeper();
+      expect((await graduation("graduationOf")).graduatedAt).toBe(lastAt + 3_600n);
+      expect(run.graduated).toEqual([{ coin: l.coin, hash: expect.stringMatching(/^0x[0-9a-f]{64}$/) }]);
+      const coin = LaunchSummary.parse(await get(`/v1/launches/${l.coin}`));
+      expect(coin.graduation).toMatchObject({ pool: l.poolId, signature: run.graduated[0]!.hash, fee: null, creatorTier: { tier: 1, activeDays: 0 } });
+      expect(Date.parse(coin.graduation!.graduatedAt)).toBe(Number(lastAt + 3_600n) * 1000);
+      expect(coin.curve.status).toBe("graduated");
+
+      // Once: the next run sends nothing for it and asks the hook nothing it would refuse.
+      const again = await runKeeper();
+      expect(again.graduated).toEqual([]);
+      expect(again.refused.filter((r) => r.call === "graduate")).toEqual([]);
+    });
+  }, 300_000);
 });

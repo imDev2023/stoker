@@ -1,15 +1,16 @@
 // The Keeper (ADR 0025, ADR 0030, #254): our server wallet on each EVM chain, with no power of its own, making on a
-// schedule the calls anyone may make. It applies each Destination's earnings, makes the Payout Calls that pay every
+// schedule the calls anyone may make. It records the Graduation of each coin whose Graduation Hold has run its hour with
+// no swap to record it (#313), applies each Destination's earnings, makes the Payout Calls that pay every
 // Creator, referrer and the Admin their Credits, and makes the Tax Vault's calls that turn each coin's tax into Support
 // Liquidity and its Reward Burn. It records nothing on the Ledger itself: the chain's Indexer reads its transactions'
 // events as it reads anyone's. Every call is simulated first, and one the contract refuses is a reason in the summary.
 // What it spends is bounded (the review of PR #293): nothing is sent while the chain's base fee is above the
 // deployment's ceiling, nothing for less than the least worth, no Payout Call in an asset whose issuer has paused it,
 // and an owner that refused its Credit rests from the Payout Calls for a wait that doubles with each refusal.
-import { encodeFunctionData, parseAbi, type Address, type Hex, type TransactionReceipt } from "viem";
+import { encodeFunctionData, parseAbi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { burnDestinationAbi, distributorAbi, NATIVE, quoteRegistryAbi, stokerHookAbi, stokerKeysAbi, taxVaultAbi } from "@launchpad/evm";
-import { evmPostedRoots, evmRoundClaims, evmRounds, launches, operatorAlerts, trades, type Db } from "@launchpad/db";
+import { evmPostedRoots, evmRoundClaims, evmRounds, graduations, launches, operatorAlerts, trades, type Db } from "@launchpad/db";
 import type { Bindings, Config } from "../../env";
 import { allPrices, worthOn, type QuotePrice } from "../../fees/value";
 import { JobFailure } from "../../jobs";
@@ -29,6 +30,14 @@ const MAX_CLAIMS = 500;
 const MAX_OWNERS_READ = 400;
 /** Coins whose Tax Vault books one run reads unless the deployment sets `maxVaultCoins`: those that traded, the latest to trade first. */
 const MAX_VAULT_COINS = 200;
+/**
+ * Coins whose Graduation one run reads (#313): the deployment's coins that have traded and that the index holds no
+ * Graduation for, the latest to trade first. A coin whose hold has run its hour with no swap to record it last traded
+ * inside that hour, so a run that keeps its schedule finds it among the latest; the rest have stood under their target.
+ */
+const MAX_GRADUATION_COINS = 1_000;
+/** Coins whose two Graduation reads one Multicall3 call carries. */
+const GRADUATION_READ_BATCH = 100;
 /** A coin's first day, in which its Opening Fees (ADR 0026) wait for the Tax Vault whatever its type. */
 const OPENING_DAY_MS = 86_400_000;
 /**
@@ -52,6 +61,8 @@ export type KeeperRun = {
   balance: string | null;
   /** Transactions left by earlier runs, settled at the start of this one. */
   settled: { hash: Hex; purpose: string; status: string }[];
+  /** Coins whose Graduation Hold had run its hour with no swap to record it, graduated by a call to `graduate` (#313). */
+  graduated: { coin: string; hash: Hex }[];
   applied: { coin: string; hash: Hex }[];
   paid: { asset: string; owners: number; hash: Hex }[];
   support: { coin: string; hash: Hex }[];
@@ -114,7 +125,7 @@ export const runKeeper = (env: Bindings, cfg: Config, db: Db) => perChain(env, (
 
 async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<KeeperRun> {
   const run: KeeperRun = {
-    chain: c.chain, skipped: null, keeper: null, balance: null, settled: [], applied: [], paid: [], support: [], burned: [], refused: [], waiting: [], waits: [], resting: [],
+    chain: c.chain, skipped: null, keeper: null, balance: null, settled: [], graduated: [], applied: [], paid: [], support: [], burned: [], refused: [], waiting: [], waits: [], resting: [],
     holders: [], claimed: [],
   };
   if (!c.keeperKey) return { ...run, skipped: `no Keeper key: the secret ${c.chain.toUpperCase()}_KEEPER_KEY is not set` };
@@ -161,7 +172,18 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
     }
   };
 
-  // 1. Each Destination's earnings, applied to its own coin (#248): this also pays the Destination its own Credits.
+  // 1. Graduation (ADR 0024, #313): a coin whose price has stood at or above its Graduation Target for the Graduation
+  // Hold, and that no swap has come to since, is graduated by the call anyone may make, so what starts at Graduation (its
+  // Creator Lock's clock, its Active Days, the site's Graduated) never waits on a trade. The hook's own views say which
+  // coins: its record holds no Graduation, and the record judged now holds one. The date the hook records is the hold's
+  // end, whoever records it and however late. The call moves no asset and pays nobody, so no issuer's pause can refuse it
+  // and it has no worth to weigh against the least: each coin takes one in its life, and the gas ceiling above holds.
+  for (const l of await graduationDue(client, c, await graduationCoins(db, c), blockTag)) {
+    await make("graduate", l.mint, { to: c.hook, data: encodeFunctionData({ abi: stokerHookAbi, functionName: "graduate", args: [l.pool as Hex] }) }, stokerHookAbi, (hash) =>
+      run.graduated.push({ coin: l.mint, hash }));
+  }
+
+  // 2. Each Destination's earnings, applied to its own coin (#248): this also pays the Destination its own Credits.
   const withRule = await db
     .select()
     .from(launches)
@@ -179,7 +201,7 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
       run.applied.push({ coin: l.mint, hash }));
   }
 
-  // 2. The Payout Calls (ADR 0025): every owner a trade has credited, per asset, the Admin among them.
+  // 3. The Payout Calls (ADR 0025): every owner a trade has credited, per asset, the Admin among them.
   const admin = await client.readContract({ address: c.keys, abi: stokerKeysAbi, functionName: "admin", blockTag });
   const ours = new Set(ourAddresses(c));
   const assets = await db.selectDistinct({ quote: launches.quoteMint }).from(launches).where(and(eq(launches.chain, c.chain), eq(launches.factory, c.factory)));
@@ -210,7 +232,7 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
     }
   }
 
-  // 3. The Tax Vault's calls (ADR 0025, #271): a piece of Support Liquidity and a piece of the burn per coin and run.
+  // 4. The Tax Vault's calls (ADR 0025, #271): a piece of Support Liquidity and a piece of the burn per coin and run.
   for (const l of await vaultCoins(db, c)) {
     const key = poolKeyOf(c, l, tickSpacing);
     const [[burnPart, supportPart, holdersPart], [burnFunded, supportFunded]] = await Promise.all([
@@ -251,7 +273,7 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
     }
   }
 
-  // 4. The holders' claims of every round past its Round Delay (ADR 0029, #255), each round's in batches: only a root
+  // 5. The holders' claims of every round past its Round Delay (ADR 0029, #255), each round's in batches: only a root
   // the index reproduced and nobody cancelled is paid, and each holder's payment in a batch is made on its own, so one
   // the asset refuses waits for its own retry and stops nobody. A holder may always claim for themselves.
   const chainNow = new Date(Number((await client.getBlock({ blockTag: "latest" })).timestamp) * 1000);
@@ -292,6 +314,40 @@ async function keepChain(db: Db, cfg: Config, c: EvmChainConfig): Promise<Keeper
 }
 
 const worthOrNull = (c: EvmChainConfig, asset: string, amount: bigint, prices: Map<string, QuotePrice>) => worthOn(c.chain, asset, amount, prices);
+
+/** The coins whose Graduation a run reads (#313): those of the deployment that have traded and that the index has not seen graduate. */
+function graduationCoins(db: Db, c: EvmChainConfig) {
+  const lastTrade = sql`(select max(${trades.slot}) from ${trades} where ${trades.mint} = ${launches.mint})`;
+  return db
+    .select({ mint: launches.mint, pool: launches.pool })
+    .from(launches)
+    .leftJoin(graduations, and(eq(graduations.chain, launches.chain), eq(graduations.mint, launches.mint)))
+    .where(and(eq(launches.chain, c.chain), eq(launches.factory, c.factory), isNull(graduations.mint), sql`${lastTrade} is not null`))
+    .orderBy(desc(lastTrade))
+    .limit(MAX_GRADUATION_COINS);
+}
+
+/**
+ * The coins among `coins` whose Graduation a call to `graduate` would record now (#313), by the hook's own views: no
+ * Graduation recorded (`graduationOf`), and one recorded by the record judged against the price standing now
+ * (`graduationNow`). A coin graduated on the chain that the index has not read yet is passed over, never refused.
+ */
+async function graduationDue(client: PublicClient, c: EvmChainConfig, coins: { mint: string; pool: string }[], blockTag: "latest") {
+  const due: { mint: string; pool: string }[] = [];
+  for (let i = 0; i < coins.length; i += GRADUATION_READ_BATCH) {
+    const batch = coins.slice(i, i + GRADUATION_READ_BATCH);
+    const reads = (await client.multicall({
+      multicallAddress: c.profile.multicall3,
+      allowFailure: false,
+      blockTag,
+      contracts: batch.flatMap((l) => (["graduationOf", "graduationNow"] as const).map((functionName) => ({ address: c.hook, abi: stokerHookAbi, functionName, args: [l.pool as Hex] }) as const)),
+    })) as { graduatedAt: bigint }[];
+    batch.forEach((l, j) => {
+      if (reads[2 * j]!.graduatedAt === 0n && reads[2 * j + 1]!.graduatedAt !== 0n) due.push(l);
+    });
+  }
+  return due;
+}
 
 /**
  * Everyone a trade in an asset may have credited (ADR 0025): the Admin, every coin's Creator Earnings Destination that
