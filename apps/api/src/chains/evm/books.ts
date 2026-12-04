@@ -2,7 +2,7 @@
 // of the transaction that made it, with the chain and its transaction hash, as Solana's Ledger is written from its
 // transactions. Nothing here sends anything: the Keeper's calls are recorded when the Indexer reads them, like anyone's.
 import type { Address, Hex, TransactionReceipt } from "viem";
-import { and, asc, eq, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { decodeCredits, decodeEarningsApplied, decodeTierRaises, decodeVaultWork, NATIVE, type ChainContracts } from "@launchpad/evm";
 import { creatorLadders, creatorTiers, evmQuoteAssets, graduations, launches, ledgerEntries, trades, type Db } from "@launchpad/db";
 import type { EvmChainConfig } from "./config";
@@ -92,32 +92,51 @@ async function decimalsOf(db: Db, c: EvmChainConfig) {
  * One owner's Credit in one asset, paid by a Payout Call, as Ledger entries (ADR 0025): the hook keeps one Credit per
  * owner and asset, whatever earned it, so the payment is split by what the indexed trades credited the owner and the
  * Ledger has not shown paid yet: its Creator shares first, coin by coin, oldest coin first, then its Referrer Fees, and
- * what is left is the platform's share, booked to the Admin of the moment. A trade in a later transaction of the same
- * block may already be counted; whatever such a split moves comes back on the owner's next payment.
+ * what is left is the platform's share, booked to the Admin of the moment. Only what came before the payment counts,
+ * to the log: the trades and payments of earlier blocks, and of the payment's own block those logged before it, so a
+ * trade or a payment later in the same block is never counted, and a payment read again, or replayed after later ones,
+ * splits exactly as it did the first time (the review of PR #293). The Indexer reads the chain in order, so every trade
+ * that earned the payment is indexed before it, whenever the Payout Call was made (#315).
  */
 async function creditEntries(
-  db: Db, c: EvmChainConfig, receipt: TransactionReceipt, p: { owner: Address; currency: Address; amount: bigint }, assetDecimals: number, adminOf: () => Promise<Address>,
+  db: Db, c: EvmChainConfig, receipt: TransactionReceipt, p: { logIndex: number; owner: Address; currency: Address; amount: bigint }, assetDecimals: number,
+  adminOf: () => Promise<Address>,
 ) {
   const block = Number(receipt.blockNumber);
   const out: Omit<Entry, "chain" | "signature" | "eventIndex" | "slot" | "blockTime">[] = [];
   const paidEntry = (kind: string, amount: bigint, launchMint: string | null) =>
     out.push({ kind, assetMint: p.currency, assetDecimals, amount: amount.toString(), source: c.hook, destination: p.owner, launchMint });
-  // What was paid before is what earlier blocks paid: a payment read again, or replayed after later ones, splits exactly
-  // as it did the first time (the review of PR #293).
-  const before = and(eq(ledgerEntries.chain, c.chain), eq(ledgerEntries.destination, p.owner), eq(ledgerEntries.assetMint, p.currency), lt(ledgerEntries.slot, block));
+  // A trade's `event_index` is its log's index in the block, and an entry's is its log's times PER_LOG (`writeBooks`).
+  const tradeBefore = or(lt(trades.slot, block), and(eq(trades.slot, block), lt(trades.eventIndex, p.logIndex)));
+  const paidBefore = and(
+    eq(ledgerEntries.chain, c.chain), eq(ledgerEntries.destination, p.owner), eq(ledgerEntries.assetMint, p.currency),
+    or(lt(ledgerEntries.slot, block), and(eq(ledgerEntries.slot, block), lt(ledgerEntries.eventIndex, p.logIndex * PER_LOG))),
+  );
   let left = p.amount;
 
-  const coins = await db
-    .select({
-      mint: launches.mint,
-      credited: sql<string>`coalesce((select sum(${trades.creatorCredit}) from ${trades} where ${trades.chain} = ${c.chain} and ${trades.mint} = ${launches.mint} and ${trades.slot} <= ${block}), 0)::text`,
-      paid: sql<string>`coalesce((select sum(le.amount) from ${ledgerEntries} le where le.chain = ${c.chain} and le.kind = 'creator_credit' and le.launch_mint = ${launches.mint} and le.destination = ${p.owner} and le.asset_mint = ${p.currency} and le.slot < ${block}), 0)::text`,
-    })
-    .from(launches)
-    .where(and(eq(launches.chain, c.chain), eq(launches.factory, c.factory), eq(launches.creatorDestination, p.owner), eq(launches.quoteMint, p.currency)))
-    .orderBy(asc(launches.createdSlot), asc(launches.mint));
+  // The owner's coins in the asset, and what each one's trades credited and its entries paid, each figure by its own
+  // grouped query: a correlated subquery in a select of one table is written with bare column names, and there
+  // `trades.mint = launches.mint` read `mint = mint` inside the subquery, every coin's trades for each coin (#315).
+  const owned = and(eq(launches.chain, c.chain), eq(launches.factory, c.factory), eq(launches.creatorDestination, p.owner), eq(launches.quoteMint, p.currency));
+  const [coins, credited, paid] = await Promise.all([
+    db.select({ mint: launches.mint }).from(launches).where(owned).orderBy(asc(launches.createdSlot), asc(launches.mint)),
+    db
+      .select({ mint: trades.mint, amount: sql<string>`sum(${trades.creatorCredit})::text` })
+      .from(trades)
+      .innerJoin(launches, eq(launches.mint, trades.mint))
+      .where(and(owned, eq(trades.chain, c.chain), tradeBefore))
+      .groupBy(trades.mint),
+    db
+      .select({ mint: ledgerEntries.launchMint, amount: sql<string>`sum(${ledgerEntries.amount})::text` })
+      .from(ledgerEntries)
+      .where(and(paidBefore, eq(ledgerEntries.kind, "creator_credit"), isNotNull(ledgerEntries.launchMint)))
+      .groupBy(ledgerEntries.launchMint),
+  ]);
+  const byCoin = (rows: { mint: string | null; amount: string }[]) => new Map(rows.map((r) => [r.mint!.toLowerCase(), BigInt(r.amount)]));
+  const [creditedOf, paidOf] = [byCoin(credited), byCoin(paid)];
   for (const coin of coins) {
-    const owed = BigInt(coin.credited) - BigInt(coin.paid);
+    const key = coin.mint.toLowerCase();
+    const owed = (creditedOf.get(key) ?? 0n) - (paidOf.get(key) ?? 0n);
     if (owed <= 0n || left === 0n) continue;
     const part = owed < left ? owed : left;
     paidEntry("creator_credit", part, coin.mint);
@@ -129,9 +148,9 @@ async function creditEntries(
       .select({ credited: sql<string>`coalesce(sum(${trades.shareFee}), 0)::text` })
       .from(trades)
       .innerJoin(launches, eq(launches.mint, trades.mint))
-      .where(and(eq(trades.chain, c.chain), eq(launches.factory, c.factory), eq(trades.referrer, p.owner), eq(launches.quoteMint, p.currency), lte(trades.slot, block)));
-    const [paid] = await db.select({ amount: sql<string>`coalesce(sum(${ledgerEntries.amount}), 0)::text` }).from(ledgerEntries).where(and(before, eq(ledgerEntries.kind, "referrer_fee")));
-    const owed = BigInt(referred!.credited) - BigInt(paid!.amount);
+      .where(and(eq(trades.chain, c.chain), eq(launches.factory, c.factory), eq(trades.referrer, p.owner), eq(launches.quoteMint, p.currency), tradeBefore));
+    const [paidReferred] = await db.select({ amount: sql<string>`coalesce(sum(${ledgerEntries.amount}), 0)::text` }).from(ledgerEntries).where(and(paidBefore, eq(ledgerEntries.kind, "referrer_fee")));
+    const owed = BigInt(referred!.credited) - BigInt(paidReferred!.amount);
     if (owed > 0n) {
       const part = owed < left ? owed : left;
       paidEntry("referrer_fee", part, null);
@@ -139,7 +158,8 @@ async function creditEntries(
     }
   }
   // Every Credit is a Creator's, a referrer's or the platform's: the rest is the platform's when the Admin was paid it,
-  // and otherwise a share the indexed trades have not shown yet, under the owner's own kind, never revenue.
+  // and otherwise a share the indexed trades do not show (a transaction the Indexer set aside, until a replay writes
+  // it), under the owner's own kind, never revenue.
   if (left > 0n) {
     const admin = await adminOf();
     if (admin.toLowerCase() === p.owner.toLowerCase()) paidEntry("platform_fee", left, null);

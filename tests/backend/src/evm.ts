@@ -121,16 +121,37 @@ const exactInSingle = parseAbiParameters(
 );
 
 /**
+ * The Universal Router's call for an exact-in swap, the swap alone: a sell's approvals are `swapExactIn`'s. Sent as it
+ * is, it waits for no block, so a test can put it in a block beside other transactions.
+ */
+export async function exactInCall(l: EvmLaunch, side: "buy" | "sell", amountIn: bigint) {
+  const quoteIsCurrency0 = l.key.currency0 === l.quote;
+  const zeroForOne = side === "buy" ? quoteIsCurrency0 : !quoteIsCurrency0;
+  const tokenIn = side === "buy" ? l.quote : l.coin;
+  const tokenOut = side === "buy" ? l.coin : l.quote;
+  const actions = encodePacked(["uint8", "uint8", "uint8"], [SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL]);
+  const params = [
+    encodeAbiParameters(exactInSingle, [{ poolKey: l.key, zeroForOne, amountIn, amountOutMinimum: 0n, minHopPriceX36: 0n, hookData: "0x" }]),
+    encodeAbiParameters(parseAbiParameters("address, uint256"), [tokenIn, amountIn]),
+    encodeAbiParameters(parseAbiParameters("address, uint256"), [tokenOut, 0n]),
+  ];
+  const input = encodeAbiParameters(parseAbiParameters("bytes, bytes[]"), [actions, params]);
+  return {
+    address: ROBINHOOD_CHAIN.uniswap.universalRouter, abi: routerAbi, functionName: "execute" as const,
+    args: [encodePacked(["uint8"], [V4_SWAP]), [input], await deadline()] as const,
+    value: tokenIn === NATIVE ? amountIn : 0n,
+    gas: SWAP_GAS,
+  };
+}
+
+/**
  * An exact-in swap through the Universal Router, as a wallet's swap screen sends it: a buy spends `amountIn` of the
  * Quote Asset, a sell `amountIn` coins (approved to Permit2 and the router first, as Uniswap's interface does).
  */
 export async function swapExactIn(trader: { key: Hex; address: Address }, l: EvmLaunch, side: "buy" | "sell", amountIn: bigint) {
   const { public: pub } = clients();
   const wallet = clients().wallet(trader.key);
-  const quoteIsCurrency0 = l.key.currency0 === l.quote;
-  const zeroForOne = side === "buy" ? quoteIsCurrency0 : !quoteIsCurrency0;
   const tokenIn = side === "buy" ? l.quote : l.coin;
-  const tokenOut = side === "buy" ? l.coin : l.quote;
   const router = ROBINHOOD_CHAIN.uniswap.universalRouter;
   // The approvals' gas is the wallet's too: `gas` counts every transaction the swap took, so a native balance's change
   // can be read as the trade alone.
@@ -142,19 +163,7 @@ export async function swapExactIn(trader: { key: Hex; address: Address }, l: Evm
     });
     gas += gasCost(approve) + gasCost(allow);
   }
-  const actions = encodePacked(["uint8", "uint8", "uint8"], [SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL]);
-  const params = [
-    encodeAbiParameters(exactInSingle, [{ poolKey: l.key, zeroForOne, amountIn, amountOutMinimum: 0n, minHopPriceX36: 0n, hookData: "0x" }]),
-    encodeAbiParameters(parseAbiParameters("address, uint256"), [tokenIn, amountIn]),
-    encodeAbiParameters(parseAbiParameters("address, uint256"), [tokenOut, 0n]),
-  ];
-  const input = encodeAbiParameters(parseAbiParameters("bytes, bytes[]"), [actions, params]);
-  const hash = await wallet.writeContract({
-    address: router, abi: routerAbi, functionName: "execute",
-    args: [encodePacked(["uint8"], [V4_SWAP]), [input], await deadline()],
-    value: tokenIn === NATIVE ? amountIn : 0n,
-    gas: SWAP_GAS,
-  });
+  const hash = await wallet.writeContract(await exactInCall(l, side, amountIn));
   const receipt = await pub.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error(`swap reverted: ${hash}: ${await whyReverted(hash)}`);
   return { receipt, gas: gas + gasCost(receipt) };
