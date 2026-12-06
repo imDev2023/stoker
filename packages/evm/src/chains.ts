@@ -217,18 +217,36 @@ export type EvmDeployment = {
 
 /**
  * The gas a Creator's First Buy adds to a launch (#253): an allowance for an estimate made before the buy can be
- * tried out (the factory may not take the asset yet, or there are only a form's choices to go by). Measured on the
- * fork of Robinhood Chain at block 120,800,000 on 2026-11-27, as a launch with a First Buy less the same launch
- * without one: 178,160 to 211,439 in the native asset and 198,356 to 248,626 in a Stock Token the factory may already
- * take, across a standard coin, a Reward Launch, a Stoke Launch and a coin with a Creator Lock; 307,376 in a Stock
- * Token by its permit, the permit's own call included. The allowance is the largest of them, rounded up, so the figure
- * shown is under for none; the prepared launch's own estimate replaces it as soon as the launch can be tried.
- * `evm-launch.test.ts` holds each of its launches to it, so a contract change that outgrows it fails there.
+ * tried out (the factory may not take the asset yet, or there are only a form's choices to go by), added to the
+ * estimate of the same launch without its First Buy. The prepared launch's own estimate replaces it as soon as the
+ * launch can be tried.
+ *
+ * What the First Buy adds depends on the type of launch, on the pool's currency order (which the coin's address
+ * decides) and on the state of the storage it writes, each slot costing 17,100 more when it was zero before. So it is
+ * measured in the coldest state there is (#311): a Creator who has never signed a permit for the asset and holds no
+ * Credit in it, the hook's books of the asset paid out (its claims, its total and the Admin's Credit), the Tax Vault's
+ * claims of it empty, and for an ERC-20 the PoolManager holding none of it, as on a newly listed asset. On the fork of
+ * Robinhood Chain at block 120,800,000 on 2026-12-06, across a standard coin, a Reward Launch (5% tax, half of it
+ * burned and added to the pool), a Stoke Launch and a coin with a Creator Lock, in both currency orders and in four
+ * Quote Assets (CRWD, AAPL and NVDA, Stock Tokens, and USDG):
+ *
+ * - in an ERC-20 by its permit, the permit's own call included: 299,522 to 299,618 untaxed, 387,566 for a Reward
+ *   Launch and 400,399 for a Stoke Launch at the most, each with the Quote Asset as currency0 (the other order is
+ *   11,000 to 28,000 less); by an approval made beforehand it is about 45,000 less;
+ * - in the native asset: 249,005 untaxed, 282,195 for a Stoke Launch and 299,295 for a Reward Launch.
+ *
+ * Each allowance is the largest of its asset's figures and a tenth more, so the cost shown is under for none of them.
+ * The tenth is for what the measurement could not reach: a Quote Asset whose own transfer or permit costs more than
+ * these four do, and a contract change; it leaves the figure shown for a launch with no tax or by an approval up to
+ * about a sixth over. `evm-launch.test.ts` holds each of its launches to it, so a change that outgrows it fails there.
  */
-export const FIRST_BUY_GAS = 310_000n;
+export const FIRST_BUY_GAS = { native: 330_000n, erc20: 440_000n } as const;
 
 /** The native asset's address as a Quote Asset: the zero address, native ETH in the pool key (#242). */
 export const NATIVE: Address = "0x0000000000000000000000000000000000000000";
+
+/** The allowance for a First Buy in `quote`: the native asset's, or an ERC-20's, which covers its permit. */
+export const firstBuyGas = (quote: Address) => (quote === NATIVE ? FIRST_BUY_GAS.native : FIRST_BUY_GAS.erc20);
 
 /** An EVM address in its checksummed form, which is how the API stores and answers every one. */
 export const checksum = (address: string): Address => getAddress(address);
