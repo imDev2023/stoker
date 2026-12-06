@@ -1431,7 +1431,8 @@ export const evmRoundClaims = pgTable(
 /**
  * Every Round Root a deployment's Distributor holds (#255, ADR 0029), whoever posted it, written by the chain's Indexer
  * from `RootPosted`, `EarningsRootPosted` and `RootCancelled`, and the API's verdict on recomputing it from its own
- * index: a mismatch raises the `round_root_mismatch` alarm for the Guard to cancel it inside the Round Delay.
+ * index: a mismatch raises the `round_root_mismatch` alarm for the Guard to cancel it inside the Round Delay, or, found
+ * after the delay, to say it can no longer be cancelled and what remains (#312).
  */
 export const evmPostedRoots = pgTable(
   "evm_posted_roots",
