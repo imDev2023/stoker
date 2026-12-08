@@ -8,12 +8,12 @@ import { ChainList, TradeList } from "@launchpad/contract";
 import { ROBINHOOD_CHAIN } from "@launchpad/evm";
 import { freePort, startApi, startRpcStandIn, type RpcStandIn } from "@launchpad/stack";
 import { env } from "./client";
-import { clients, evmWallet, launchCoin, swapExactIn } from "./evm";
+import { clients, evmWallet, launchCoin, operatorAlerts, swapExactIn } from "./evm";
 
 const hasEvm = inject("harness").evm !== null;
 const operator = () => ({ authorization: `Bearer ${env().operatorToken}` });
 
-type Run = { logBlockRange: number; leftForLater: boolean };
+type Run = { logBlockRange: number; leftForLater: boolean; head: number; secondsBehind: number | null; logsBehind?: number };
 
 /** One run of the Indexer through `base`: the job's status, its error and the chain's run. */
 async function indexerRun(base: string, mine = ROBINHOOD_CHAIN.finalityDepth) {
@@ -51,6 +51,8 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
   let single: Awaited<ReturnType<typeof startApi>>;
   /** Both endpoints set, with a range of its own, so the range it learns is not the suite's (docs/agents/traps/backend-tests.md). */
   let narrow: Awaited<ReturnType<typeof startApi>>;
+  /** Both endpoints set, alerted two seconds behind the chain's head. */
+  let alerted: Awaited<ReturnType<typeof startApi>>;
 
   beforeAll(async () => {
     const e = inject("harness");
@@ -63,15 +65,16 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
         vars: { ...e.apiVars, PUBLIC_API_URL: `http://127.0.0.1:${port}`, EVM_DEPLOYMENTS: JSON.stringify([{ ...deployment, ...settings }]), ...vars },
       });
     };
-    [split, single, narrow] = await Promise.all([
+    [split, single, narrow, alerted] = await Promise.all([
       start({ ROBINHOOD_RPC_URL: main.url, ROBINHOOD_LOGS_RPC_URL: logs.url }),
       start({ ROBINHOOD_RPC_URL: main.url }),
       start({ ROBINHOOD_RPC_URL: main.url, ROBINHOOD_LOGS_RPC_URL: logs.url }, { logBlockRange: 48 }),
+      start({ ROBINHOOD_RPC_URL: main.url, ROBINHOOD_LOGS_RPC_URL: logs.url }, { behindAlertSeconds: 2 }),
     ]);
   }, 300_000);
 
   afterAll(async () => {
-    await Promise.all([split?.stop(), single?.stop(), narrow?.stop(), main?.stop(), logs?.stop()]);
+    await Promise.all([split?.stop(), single?.stop(), narrow?.stop(), alerted?.stop(), main?.stop(), logs?.stop()]);
   });
 
   beforeEach(() => {
@@ -145,6 +148,34 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
     await caughtUp(split.url);
     const trades = TradeList.parse(await get(split.url, `/v1/launches/${l.coin}/trades`)).trades;
     expect(trades.map((t) => t.signature)).toContain(receipt.transactionHash);
+  });
+
+  test("a logs endpoint that stalls holds the Indexer back and raises the chain's alert, measured from the chain's own head", async () => {
+    const open = async () => (await operatorAlerts()).find((a) => a.kind === "indexer_behind" && a.subject === "robinhood" && a.resolvedAt === null);
+    await caughtUp(alerted.url);
+    expect(await open()).toBeUndefined();
+    // Seconds pass on the chain while the logs provider stays where it was.
+    logs.behaviour.lagBlocks = 30;
+    logs.behaviour.headLagBlocks = 30;
+    try {
+      await new Promise((r) => setTimeout(r, 3_500));
+      const before = Number(await clients().public.getBlockNumber());
+      const { status, error, run } = await indexerRun(alerted.url, 30);
+      expect(status, error ?? "").toBe("succeeded");
+      // The run's head is the chain's; it read nothing past the logs endpoint's, and says how far behind that is.
+      expect(run!.head).toBe(before + 30);
+      expect(run!.logsBehind).toBe(30);
+      expect(run!.secondsBehind).toBeGreaterThan(2);
+      expect((await open())?.message).toMatch(/logs endpoint/);
+    } finally {
+      logs.behaviour.lagBlocks = 0;
+      logs.behaviour.headLagBlocks = 0;
+    }
+    const { status, run } = await indexerRun(alerted.url);
+    expect(status).toBe("succeeded");
+    expect(run!.secondsBehind).toBeLessThanOrEqual(2);
+    expect(run!.logsBehind).toBeUndefined();
+    expect(await open()).toBeUndefined();
   });
 
   test("a logs endpoint that answers for another chain is refused by name", async () => {
