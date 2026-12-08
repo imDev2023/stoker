@@ -109,7 +109,9 @@ const V4_SWAP = 0x10;
  * The gas a test's swap is sent with. The hook moves a taxed pool's Reference Price (#271) only on the first swap of a
  * new second, a storage write that an `eth_estimateGas` made within the previous block's second leaves out, so a swap
  * sent with the bare estimate can land a second later and run out of gas (met on the fork: 181,453 given, the replay
- * fine). A wallet's own margin covers it; #253's prepared trades must carry one.
+ * fine). A wallet's own margin covers it; #253's prepared trades must carry one. A Uniswap v2 pair does the same with
+ * its two price accumulators on its first change in a new second, 45,324 gas the first time, so a swap in one takes
+ * this limit too (#327, docs/agents/traps/backend-tests.md).
  */
 export const SWAP_GAS = 1_500_000n;
 const SWAP_EXACT_IN_SINGLE = 0x06;
