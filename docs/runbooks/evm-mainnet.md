@@ -165,8 +165,11 @@ Each step is done in this order, and each is checked before the next; the checks
    Check: `GET /v1/operator/evm-keys` shows each address as held by the API, and each is the address StokerKeys names.
 7. **The RPC for the EVM Indexer** (#279's tier, the owner's choice): `ROBINHOOD_RPC_URL` as a Worker secret on `stoker-api`, since a provider's URL carries its key.
    It must answer for chain 4663: the Indexer refuses an RPC that answers for another chain (#257), and its first run says so in the `indexer` job's error.
-   On devnet the testnet's public RPC is a plain var of the same name; on production it is a secret, never both under one name.
+   A secret and a plain var never share one name.
    The tier must take `eth_getLogs` over the deployment's `logBlockRange` (10 blocks on Alchemy's free tier, the default) at the chain's pace.
+   Or split the endpoints (#320): `ROBINHOOD_LOGS_RPC_URL`, when set, carries every `eth_getLogs` the API makes, and `ROBINHOOD_RPC_URL` every other call, so a keyed provider's tier for the point reads can sit beside a public endpoint that takes wide log reads; `logBlockRange` is then the logs endpoint's, and each run reads no further than the lower of the two endpoints' heads, so a logs endpoint behind holds the Indexer back rather than letting it pass blocks unread; it is measured from the chain's head, so `indexer_behind` names a logs endpoint that stalls.
+   The devnet rehearsal runs that way: Alchemy's testnet endpoint as the secret, the testnet's public RPC as the logs var.
+   Check: the first `indexer` run succeeds, since it refuses either endpoint answering for another chain by its name.
 8. **`ALERT_WEBHOOK_URL` pages someone** (#255).
    It is set on `stoker-api` (2026-10-14), but a chat channel that nobody is woken by protects nothing: a `round_root_mismatch` gives the Guard the Round Delay, 24 hours on mainnet, to call `cancelRoot`.
    Check: the owner sends a test alert to the webhook and is woken by it.

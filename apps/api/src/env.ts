@@ -187,6 +187,8 @@ export type Bindings = {
   EVM_DEPLOYMENTS?: string;
   /** Robinhood Chain's RPC for the Worker, an archive endpoint whose URL carries a key: a secret, never logged. */
   ROBINHOOD_RPC_URL?: string;
+  /** Robinhood Chain's endpoint for `eth_getLogs` alone, when set (#320); never logged either, a key or not. */
+  ROBINHOOD_LOGS_RPC_URL?: string;
   HYPERDRIVE: Hyperdrive;
   METADATA_BUCKET: R2Bucket;
 };

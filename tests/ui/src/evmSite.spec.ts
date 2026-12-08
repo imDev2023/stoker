@@ -255,11 +255,55 @@ test.describe("with the chain shown", () => {
     expect(asset.labels.map((l) => l.kind)).toEqual(expect.arrayContaining(["blocklist", "pausable", "issuer_burn", "upgradeable"]));
     await expect(page.getByRole("main")).toContainText("Stock Token");
     expect(await page.getByRole("main").innerText()).not.toMatch(/tokeni[sz]ed/i);
-    await page.goto("/assets");
+    await page.goto("/assets/all");
     await expectHydrated(page);
     const section = page.getByRole("region", { name: CHAIN_NAME });
     await expect(section.getByText(STOCK.symbol, { exact: true }).first()).toBeVisible();
     expect(await section.innerText()).not.toMatch(/tokeni[sz]ed/i);
+  });
+
+  test("the asset picker lists the chain's assets under its own heading, and finds one by ticker or address from Solana's default page", async ({ page }) => {
+    await seed();
+    // Assets opens on SOL whichever chains the visitor is shown; the picker there offers the chain's assets too.
+    await page.goto("/assets");
+    await expectHydrated(page);
+    await expect(page.getByRole("heading", { level: 1, name: "SOL", exact: true })).toBeVisible();
+    const box = page.getByRole("combobox", { name: "Find an asset" });
+    const list = page.getByRole("listbox", { name: "Assets" });
+    await box.click();
+    // The chain's assets sit under the directory's own heading for them, after Solana's groups, each with its kind.
+    const chain = list.getByRole("group", { name: new RegExp(`^On ${CHAIN_NAME}`) });
+    await expect(chain.getByRole("option").filter({ hasText: STOCK.symbol })).toContainText("Stock Token");
+    await expect(chain.getByRole("option").first()).toContainText("Native asset");
+    expect(await list.innerText()).not.toMatch(/tokeni[sz]ed/i);
+
+    // By its ticker, from the keyboard: the Stock Token's page, with the same picker first and the chart's place under the title.
+    await box.fill(STOCK.symbol.toLowerCase());
+    await expect(list.getByRole("option", { selected: true })).toContainText(STOCK.symbol);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/assets/${STOCK.address}$`, "i"));
+    await expect(page.getByRole("heading", { level: 1, name: STOCK.symbol, exact: true })).toBeVisible();
+    await expect(page.getByRole("main").locator("input, button, a[href], select, textarea").first()).toHaveAttribute("aria-label", "Find an asset");
+    const noMarket = page.getByRole("region", { name: `${STOCK.symbol} market` });
+    await expect(noMarket).toContainText(`No market chart for ${STOCK.symbol}`);
+    await expect(noMarket).toContainText(`No market is charted for assets on ${CHAIN_NAME} yet`);
+    const order = [];
+    for (const part of [box, page.getByRole("heading", { level: 1, name: STOCK.symbol, exact: true }), noMarket, page.getByLabel(`${STOCK.symbol} facts`)]) order.push((await part.boundingBox())!.y);
+    expect(order, "the picker, the title, the chart's place and the facts, in that order").toEqual([...order].sort((a, b) => a - b));
+
+    // And back to a Solana asset from there, then to the Stock Token again by its address, pasted in any case.
+    await box.fill("sol");
+    await expect(list.getByRole("option", { selected: true })).toContainText("SOL");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1, name: "SOL", exact: true })).toBeVisible();
+    await box.fill(STOCK.address.toUpperCase().replace(/^0X/, "0x"));
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1, name: STOCK.symbol, exact: true })).toBeVisible();
+    // The directory is one click back, with the chain's section in it.
+    await page.getByRole("main").getByRole("link", { name: "Browse all assets", exact: true }).click();
+    await expect(page).toHaveURL("/assets/all");
+    await expect(page.getByRole("region", { name: CHAIN_NAME })).toBeVisible();
   });
 
   test("the disclaimer names Switzerland when the site shows an EVM chain", async ({ page }) => {
@@ -318,7 +362,7 @@ test.describe("with the chain shown", () => {
     // The chain's section of /assets alone: the Solana assets' counts are those of whichever Solana coins earlier specs launched.
     for (const look of LOOKS) {
       await setLook(page, context, baseURL, look);
-      await page.goto("/assets");
+      await page.goto("/assets/all");
       await settled(page);
       await expect(page.getByRole("region", { name: CHAIN_NAME })).toHaveScreenshot(`evm-site-assets-${look.name}.png`, { mask: moving(page) });
     }

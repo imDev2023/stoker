@@ -131,8 +131,13 @@ test("a coin's link unfurls with its own picture, name and pair, and its page sa
   await expect(meta(page, "og:image")).toHaveAttribute("content", /\/opengraph-image/);
   await expect(meta(page, "og:image")).not.toHaveAttribute("content", /\/assets\//);
   expect((await jsonLd(page)).find((d) => d["@type"] === "BreadcrumbList")).toMatchObject({
-    itemListElement: [{ position: 1, name: "Home" }, { position: 2, name: "Assets", item: `${base}/assets` }, { position: 3, name: "NVDAx", item: `${base}/assets/${NVDAX}` }],
+    itemListElement: [{ position: 1, name: "Home" }, { position: 2, name: "Assets", item: `${base}/assets/all` }, { position: 3, name: "NVDAx", item: `${base}/assets/${NVDAX}` }],
   });
+
+  // The directory names itself at its own address (#325), one step back from every asset's page.
+  await page.goto("/assets/all");
+  await expect(page).toHaveTitle("All assets · Stoker");
+  await expect(link(page, "canonical")).toHaveAttribute("href", `${base}/assets/all`);
 
   // A coin that doesn't exist is a 404 nobody indexes: the HTML a crawler gets says so (Next's own `noindex` on a
   // not-found render, which carries the layout's metadata alone), the tab says which coin, and its card route answers
@@ -154,9 +159,12 @@ test("the sitemap lists every section, coin and asset, the robots file names it,
   expect(sitemap.status()).toBe(200);
   expect(sitemap.headers()["content-type"]).toMatch(/xml/);
   const xml = await sitemap.text();
-  for (const path of ["/", "/coins", "/launch", "/curated", "/assets", "/rewards", "/burns", "/revenue", "/announcements", "/api"]) {
+  for (const path of ["/", "/coins", "/launch", "/curated", "/assets/all", "/rewards", "/burns", "/revenue", "/announcements", "/api"]) {
     expect(xml, path).toContain(`<loc>${base}${path}</loc>`);
   }
+  // Assets is named by its directory (#325): `/assets` only leads to the default asset's page, which is listed with every asset.
+  expect(xml).not.toContain(`<loc>${base}/assets</loc>`);
+  expect(xml).toContain(`<loc>${base}/assets/So11111111111111111111111111111111111111112</loc>`);
   for (const coin of coins) expect(xml, coin.symbol).toContain(`<loc>${base}/coin/${coin.mint}</loc>`);
   expect(xml).toContain(`<loc>${base}/assets/${NVDAX}</loc>`);
   expect(xml).not.toContain("/operator");

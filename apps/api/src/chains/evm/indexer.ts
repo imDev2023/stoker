@@ -1,5 +1,5 @@
 import {
-  ContractFunctionZeroDataError, createPublicClient, erc20Abi, http, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt,
+  ContractFunctionZeroDataError, createPublicClient, erc20Abi, http, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt, type Transport,
 } from "viem";
 import { and, count, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -48,10 +48,13 @@ export type EvmIndexRun = {
   /** Ledger entries written from our contracts' payments, burns and additions (#254). */
   recorded: number;
   /**
-   * How far behind the run ended, in seconds: from the newest block it has written to the block it aimed for (the head
-   * less the finality depth), 0 when it reached it; null before its first block.
+   * How far behind the run ended, in seconds: from the newest block it has written to the chain's head less the finality
+   * depth, 0 when it reached it; null before its first block. Measured from the chain's head even when a logs endpoint
+   * behind it held the run back (#320), so a stalled logs endpoint raises the chain's alert.
    */
   secondsBehind: number | null;
+  /** How many blocks the logs endpoint's head was behind the chain's, when it was (#320): why a run stopped short of the chain's head. */
+  logsBehind?: number;
   /** Transactions set aside on this run, each with why: tried on its runs, counted by the chain's alert, and the run went on. */
   skipped: { hash: string; error: string }[];
   /** The transaction the run stopped on, to be read again by the next run; null when it stopped for no transaction. */
@@ -69,9 +72,24 @@ export type EvmIndexRun = {
 /** A pool of ours as the Indexer carries it through a run: what a trade needs to be read, and the price it moved from. */
 type Pool = PoolInfo & { coinDecimals: number; quoteDecimals: number; price: number };
 
-/** A client for the chain's RPC; `onRequest` is told of every HTTP request it makes, retries included. */
-export const evmClient = (c: EvmChainConfig, onRequest?: () => void): PublicClient =>
-  createPublicClient({ transport: http(c.rpcUrl, { retryCount: 2, ...(onRequest ? { onFetchRequest: onRequest } : {}) }) });
+/** The transport to one of a chain's endpoints; `onRequest` is told of every HTTP request it makes, retries included. */
+const endpoint = (url: string, onRequest?: () => void) => http(url, { retryCount: 2, ...(onRequest ? { onFetchRequest: onRequest } : {}) });
+
+/**
+ * A client for the chain's RPC; `onRequest` is told of every HTTP request it makes, retries included. With a logs
+ * endpoint (#320) every `eth_getLogs` goes there, whoever asks (the Indexer, the outside look, any job), and every other
+ * call to `rpcUrl`; so the range a run reads and its halving are the logs endpoint's.
+ */
+export const evmClient = (c: EvmChainConfig, onRequest?: () => void): PublicClient => {
+  const main = endpoint(c.rpcUrl, onRequest);
+  if (!c.logsRpcUrl) return createPublicClient({ transport: main });
+  const logs = endpoint(c.logsRpcUrl, onRequest);
+  const split: Transport = (params) => {
+    const [m, l] = [main(params), logs(params)];
+    return { ...m, request: ((args, options) => (args.method === "eth_getLogs" ? l : m).request(args, options)) as typeof m.request };
+  };
+  return createPublicClient({ transport: split });
+};
 
 /** The first thing `test` finds in viem's chain of causes. */
 function find<T>(e: unknown, test: (x: unknown) => T | undefined | false): T | undefined {
@@ -199,17 +217,34 @@ type Session = {
   resolved: number;
 };
 
-async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { number: bigint; time: Date }; cursor: typeof chainCursors.$inferSelect | undefined }> {
+type Head = { number: bigint; time: Date };
+
+/**
+ * A reading of the chain, with its two heads (#320): `head` is the chain's, from `<CHAIN>_RPC_URL`, and is the clock (how
+ * far behind a run is, whether a Round Delay is over, the run's record); `reading` is the highest block whose logs can be
+ * read, the lower of the chain's head and the logs endpoint's, and bounds what is read and where the next run reads again.
+ * Without a logs endpoint the two are one.
+ */
+async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: Head; reading: Head; cursor: typeof chainCursors.$inferSelect | undefined }> {
   const requests = { made: 0 };
   const client = evmClient(c, () => void requests.made++);
   const started = Date.now();
-  const [head, chainId] = await Promise.all([client.getBlock({ blockTag: "latest" }), client.getChainId()]);
+  const logsClient = c.logsRpcUrl ? createPublicClient({ transport: endpoint(c.logsRpcUrl, () => void requests.made++) }) : null;
+  const [latest, chainId, logsChainId, logsHead] = await Promise.all([
+    client.getBlock({ blockTag: "latest" }), client.getChainId(), logsClient?.getChainId() ?? null, logsClient?.getBlockNumber({ cacheTime: 0 }) ?? null,
+  ]);
   // A deployment of a testnet read through the chain's own RPC, or the other way round, would find none of its
-  // contracts' events and say nothing (#257): the RPC must answer for the deployment's network.
-  if (chainId !== c.profile.chainId) {
-    throw new Error(`${c.chain.toUpperCase()}_RPC_URL answers for chain ${chainId}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
+  // contracts' events and say nothing (#257): each endpoint must answer for the deployment's network, the logs one too (#320).
+  for (const [name, id] of [["RPC_URL", chainId], ["LOGS_RPC_URL", logsChainId]] as const) {
+    if (id !== null && id !== c.profile.chainId) {
+      throw new Error(`${c.chain.toUpperCase()}_${name} answers for chain ${id}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
+    }
   }
-  const times = new Map<bigint, Date>([[head.number, new Date(Number(head.timestamp) * 1000)]]);
+  // A node behind answers a log read past its own head with what it has and no error, which a run inside one
+  // provider's load balancer covers by reading its last blocks again; between two providers the logs one may be far
+  // behind (#320), so a run reads no further than the lower of the two heads, and is behind by the chain's.
+  const lower = logsHead !== null && logsHead < latest.number ? await client.getBlock({ blockNumber: logsHead }) : latest;
+  const times = new Map<bigint, Date>([latest, lower].map((b) => [b.number, new Date(Number(b.timestamp) * 1000)]));
   const [cursor] = await db.select().from(chainCursors).where(and(eq(chainCursors.chain, c.chain), eq(chainCursors.factory, c.factory))).limit(1);
   // The deployment's setting is the ceiling, and what was remembered under another setting is forgotten.
   const ceiling = c.logBlockRange ?? c.profile.logBlockRange;
@@ -222,7 +257,7 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
     .orderBy(launches.createdSlot);
   return {
     tracked: new Set(tracked.map((t) => t.mint.toLowerCase())),
-    db, c, client, requests, started, head: { number: head.number, time: times.get(head.number)! }, cursor,
+    db, c, client, requests, started, head: { number: latest.number, time: times.get(latest.number)! }, reading: { number: lower.number, time: times.get(lower.number)! }, cursor,
     contracts: contractsOf(c),
     pools: new Map(), notOurs: new Set(),
     async timeOf(block) {
@@ -350,7 +385,9 @@ async function writeCounted(s: Session, hash: Hex) {
  */
 export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndexRun> {
   const s = await session(db, c);
-  const target = Number(s.head.number) - c.profile.finalityDepth;
+  // What the run reads up to, and what it is measured against: one block unless a logs endpoint is behind (#320).
+  const target = Number(s.reading.number) - c.profile.finalityDepth;
+  const aim = Number(s.head.number) - c.profile.finalityDepth;
   const unread = s.cursor ? s.cursor.indexedBlock + 1 : c.fromBlock;
   // A node behind the one that gave the head answers a range with what it has, so the blocks read last are read again:
   // those that were within the finality depth and the re-read of the head when the last run read them. A run that
@@ -360,6 +397,7 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   const run: EvmIndexRun = {
     chain: c.chain, from: unread <= target ? unread : null, to: null, head: Number(s.head.number), launched: 0, traded: 0, burned: 0, graduated: 0, recorded: 0, secondsBehind: null, skipped: [], failed: null,
     logBlockRange: s.range, leftForLater: false, rateLimited: false, requests: 0,
+    ...(s.reading.number < s.head.number ? { logsBehind: Number(s.head.number - s.reading.number) } : {}),
   };
   let indexed = unread - 1;
   let unsaved = 0;
@@ -432,15 +470,18 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   const indexedTime = indexed >= unread && !run.rateLimited ? await s.timeOf(BigInt(indexed)) : (s.cursor?.indexedBlockTime ?? null);
   await saveCursor({
     ...(indexed >= unread && !run.rateLimited ? { indexedBlockTime: indexedTime } : {}),
-    headBlock: Number(s.head.number), headBlockTime: s.head.time, checkedAt: new Date(), ...rangeState(),
+    headBlock: Number(s.reading.number), headBlockTime: s.reading.time, checkedAt: new Date(), ...rangeState(),
   });
   // Behind is measured from the block the run aims for, the head less the finality depth: a run that reached it is not
   // behind at all, whatever time those depth blocks took to come (a quiet chain makes them slowly).
   // A deployment with no block written yet is behind by the time since its first block (the review of PR #293).
-  const aimTime = indexed >= target ? null : await s.timeOf(BigInt(target)).catch(() => s.head.time);
-  const fromTime = indexedTime ?? (indexed >= target ? null : await s.timeOf(BigInt(c.fromBlock)).catch(() => null));
-  run.secondsBehind = indexed >= target ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
-  await syncBehind(db, c, run.secondsBehind);
+  // It is measured from the chain's head, not the one the run read to, so a logs endpoint that stalls is the run behind (#320).
+  const aimTime = indexed >= aim ? null : await s.timeOf(BigInt(aim)).catch(() => s.head.time);
+  const fromTime = indexedTime ?? (indexed >= aim ? null : await s.timeOf(BigInt(c.fromBlock)).catch(() => null));
+  run.secondsBehind = indexed >= aim ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
+  // The logs endpoint is the cause only when the run read all it had and is still behind; a block or two of lag between
+  // two providers is their ordinary state, and is then only a fact beside the other causes.
+  await syncBehind(db, c, run.secondsBehind, run.logsBehind, run.logsBehind !== undefined && indexed >= target);
   // Every Round Root the run met is recomputed from the index it has just written (#255, ADR 0029).
   await verifyRoots(db, c, s.head.time);
   if (!run.rateLimited) await refreshMultipliers(db, c, s.client).catch((e: unknown) => (isRateLimited(e) ? void (run.rateLimited = true) : Promise.reject(e)));
@@ -468,8 +509,8 @@ export async function replayEvmChain(db: Db, c: EvmChainConfig, ask: ReplayIndex
     to = decodeLaunches(receipt.logs, s.contracts).length > 0 ? Math.max(from, read) : from;
   } else {
     from = ask.fromBlock!;
-    to = Math.min(ask.toBlock ?? Math.max(from, read), Number(s.head.number));
-    if (from > to) throw new ReplayRefused(`block ${from} is past ${c.profile.name}'s head, ${Number(s.head.number)}`);
+    to = Math.min(ask.toBlock ?? Math.max(from, read), Number(s.reading.number));
+    if (from > to) throw new ReplayRefused(`block ${from} is past ${c.profile.name}'s head as its logs can be read, ${Number(s.reading.number)}`);
   }
   const failed: { hash: string; error: string }[] = [];
   const { through, stopped } = await scan(
@@ -540,16 +581,21 @@ const BEHIND_ALERT_SECONDS = 600;
  * the deployment's setting, from the newest block it has written to the block it aimed for (the head less the
  * finality depth), and resolved by a run that ends within it. It covers
  * every stall that is not a failed run: a provider's rate limit that lasts (which ends each run as succeeded), a budget
- * too small for the chain's pace, a gap left by runs that did not happen. A run with no block written yet says nothing.
+ * too small for the chain's pace, a gap left by runs that did not happen, a logs endpoint behind the chain (#320). A run
+ * with no block written yet says nothing.
  */
-async function syncBehind(db: Db, c: EvmChainConfig, secondsBehind: number | null) {
+async function syncBehind(db: Db, c: EvmChainConfig, secondsBehind: number | null, logsBehind?: number, logsAreTheCause = false) {
   if (secondsBehind === null) return;
   const limit = c.behindAlertSeconds ?? BEHIND_ALERT_SECONDS;
   const alert = and(eq(operatorAlerts.kind, "indexer_behind"), eq(operatorAlerts.subject, c.chain));
   if (secondsBehind <= limit) return void (await db.update(operatorAlerts).set({ resolvedAt: sql`now()` }).where(and(alert, isNull(operatorAlerts.resolvedAt))));
   const message =
     `${c.profile.name}'s Indexer ended its run ${Math.round(secondsBehind)} seconds behind the chain's head, past the ${limit} it may be: ` +
-    `a rate limit that lasts, a budget too small for the chain's pace or runs that stopped. GET /v1/chains shows how far behind it is.`;
+    (logsAreTheCause
+      ? `its logs endpoint (${c.chain.toUpperCase()}_LOGS_RPC_URL) is ${logsBehind} blocks behind the chain's head, and the run read all it had. `
+      : `a rate limit that lasts, a budget too small for the chain's pace, runs that stopped or a logs endpoint behind the chain` +
+        (logsBehind ? ` (the logs endpoint was ${logsBehind} blocks behind on this run). ` : `. `)) +
+    `GET /v1/chains shows how far behind it is.`;
   await db
     .insert(operatorAlerts)
     .values({ kind: "indexer_behind", subject: c.chain, message })

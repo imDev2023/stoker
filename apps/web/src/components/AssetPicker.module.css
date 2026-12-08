@@ -1,0 +1,179 @@
+/* The asset picker (#325): the search box that opens the list of every asset, and the way back to the directory beside it. */
+.picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+/* The box and its list: the list hangs from the box, over the page. */
+.box {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.field {
+  min-height: 44px;
+  color: var(--ink-3);
+}
+
+.field svg {
+  flex: none;
+}
+
+.field input {
+  height: 42px;
+  font-size: var(--text-body);
+  color: var(--on-sunken);
+  text-overflow: clip;
+}
+
+.browse,
+.all {
+  color: var(--accent);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.browse {
+  flex: none;
+}
+
+.browse:hover,
+.all:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.popup {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+}
+
+/* The rows scroll on their own, under headings that stay put, as the directory's do. */
+.list {
+  position: relative;
+  max-height: min(56vh, 456px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 6px;
+}
+
+.heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px 6px;
+  background: var(--surface-3);
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0 6px;
+  padding: 6px 8px;
+  border-radius: calc(var(--radius-card) - 6px);
+  color: var(--ink);
+  text-decoration: none;
+  scroll-margin-block: 34px 6px;
+}
+
+.row > img,
+.row > span:first-child {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background: var(--hover);
+  }
+}
+
+/* The row the arrows stand on, and the one Enter opens: lifted, with the accent's line, in either scheme. */
+.row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.ticker {
+  flex: none;
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+
+.name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-ui);
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+}
+
+.kind {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.none,
+.more {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: var(--text-ui);
+  color: var(--ink-2);
+}
+
+.more {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-caption);
+  color: var(--ink-3);
+}
+
+.all {
+  display: block;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+@media (max-width: 640px) {
+  .box {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

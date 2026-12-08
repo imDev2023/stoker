@@ -97,9 +97,24 @@ test("the empty board as cards keeps every control and the same invitation", asy
   await expectNoHorizontalOverflow(page);
 });
 
-test("the assets page lists every Quote Asset before the first coin", async ({ page }) => {
+// Assets opens on SOL's page (#325): what the owner sees on a new database after one click on Assets, the picker and
+// the chart there before the first coin, and the invitation where the coins paired with it will be.
+test("Assets opens on SOL's chart before the first coin", async ({ page }) => {
   await page.goto("/assets");
-  const assets = page.getByRole("region", { name: "Assets" });
+  await expect(page).toHaveURL(/\/assets\/So11111111111111111111111111111111111111112$/);
+  await expect(page.getByRole("heading", { level: 1, name: "SOL", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Find an asset" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "SOLUSD across exchanges" }).locator("tv-advanced-chart")).toHaveAttribute("symbol", "CRYPTO:SOLUSD");
+  await expect(page.getByText("Be the first to pair a coin with SOL")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await expectHydrated(page);
+  // The price's age and the chain's own addresses differ from run to run.
+  await expect(page).toHaveScreenshot("asset-empty.png", { fullPage: true, mask: [page.locator("time"), page.locator(".mono:not(input)")] });
+});
+
+test("the directory lists every Quote Asset before the first coin", async ({ page }) => {
+  await page.goto("/assets/all");
+  const assets = page.getByRole("region", { name: "All assets" });
   // The search and every kind, with its count, are there before the first coin: the registry has its assets from the start.
   await expect(assets.getByRole("searchbox", { name: "Search assets" })).toBeVisible();
   await expect(assets.getByRole("group", { name: "Kind" }).getByRole("button")).toHaveText([
