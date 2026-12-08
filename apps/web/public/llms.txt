@@ -20,7 +20,8 @@ This file states what the project is and what can be checked. It makes no claim 
 ## Pages
 
 - `/coins`: the board, every coin as the pair it trades as
-- `/assets`: every Quote Asset, grouped by kind and issuer
+- `/assets`: opens on one Quote Asset's page, SOL's first: its market chart, its facts and the coins paired with it, with a picker to find any other asset by ticker, name or address
+- `/assets/all`: every Quote Asset, grouped by kind and issuer
 - `/rewards`: Holder Rewards and Volume Rebates
 - `/revenue`: the Ledger
 - `/api`: the API reference
