@@ -1,0 +1,155 @@
+// #320: an EVM chain's logs read through an endpoint of their own. A public RPC takes wide `eth_getLogs` but throttles
+// the API's point reads, and a keyed provider's free tier takes the point reads but refuses a log read past 10 blocks,
+// so `<CHAIN>_LOGS_RPC_URL`, when set, carries every `eth_getLogs` the API makes and `<CHAIN>_RPC_URL` everything else.
+// Two stand-ins in front of the stack's fork (`startRpcStandIn`) count what each endpoint is asked. Every test needs the
+// fork and skips by name without it.
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, test } from "vitest";
+import { ChainList } from "@launchpad/contract";
+import { ROBINHOOD_CHAIN } from "@launchpad/evm";
+import { freePort, startApi, startRpcStandIn, type RpcStandIn } from "@launchpad/stack";
+import { env } from "./client";
+import { clients, evmWallet, launchCoin, swapExactIn } from "./evm";
+
+const hasEvm = inject("harness").evm !== null;
+const operator = () => ({ authorization: `Bearer ${env().operatorToken}` });
+
+type Run = { logBlockRange: number; leftForLater: boolean };
+
+/** One run of the Indexer through `base`: the job's status, its error and the chain's run. */
+async function indexerRun(base: string, mine = ROBINHOOD_CHAIN.finalityDepth) {
+  await clients().test.mine({ blocks: mine });
+  const res = await fetch(`${base}/v1/operator/jobs/indexer`, { method: "POST", headers: operator() });
+  const text = await res.text();
+  const job = JSON.parse(text) as { status: string; error: string | null; summary: { chains: Run[] } | null };
+  return { http: res.status, status: job.status, error: job.error, run: job.summary?.chains[0] ?? null, text };
+}
+
+/** Runs the Indexer through `base` until nothing is left for later. */
+async function caughtUp(base: string, most = 40) {
+  for (let runs = 1; runs <= most; runs++) {
+    const { status, run, error } = await indexerRun(base);
+    if (status !== "succeeded") throw new Error(`the Indexer failed while catching up: ${error}`);
+    if (!run!.leftForLater) return runs;
+  }
+  throw new Error(`the Indexer was still behind after ${most} runs`);
+}
+
+async function get(base: string, path: string) {
+  const res = await fetch(`${base}${path}`);
+  expect(res.status, `GET ${path}`).toBe(200);
+  return res.json();
+}
+
+describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () => {
+  /** What `<CHAIN>_RPC_URL` names. */
+  let main: RpcStandIn;
+  /** What `<CHAIN>_LOGS_RPC_URL` names. */
+  let logs: RpcStandIn;
+  /** Both endpoints set, the deployment as the suite's. */
+  let split: Awaited<ReturnType<typeof startApi>>;
+  /** `<CHAIN>_RPC_URL` alone. */
+  let single: Awaited<ReturnType<typeof startApi>>;
+  /** Both endpoints set, with a range of its own, so the range it learns is not the suite's (docs/agents/traps/backend-tests.md). */
+  let narrow: Awaited<ReturnType<typeof startApi>>;
+
+  beforeAll(async () => {
+    const e = inject("harness");
+    [main, logs] = await Promise.all([startRpcStandIn(e.evm!.rpcUrl, await freePort()), startRpcStandIn(e.evm!.rpcUrl, await freePort())]);
+    const [deployment] = JSON.parse(e.apiVars.EVM_DEPLOYMENTS!) as Record<string, unknown>[];
+    const start = async (vars: Record<string, string>, settings: Record<string, number> = {}) => {
+      const port = await freePort();
+      return startApi({
+        port, databaseUrl: e.databaseUrl,
+        vars: { ...e.apiVars, PUBLIC_API_URL: `http://127.0.0.1:${port}`, EVM_DEPLOYMENTS: JSON.stringify([{ ...deployment, ...settings }]), ...vars },
+      });
+    };
+    [split, single, narrow] = await Promise.all([
+      start({ ROBINHOOD_RPC_URL: main.url, ROBINHOOD_LOGS_RPC_URL: logs.url }),
+      start({ ROBINHOOD_RPC_URL: main.url }),
+      start({ ROBINHOOD_RPC_URL: main.url, ROBINHOOD_LOGS_RPC_URL: logs.url }, { logBlockRange: 48 }),
+    ]);
+  }, 300_000);
+
+  afterAll(async () => {
+    await Promise.all([split?.stop(), single?.stop(), narrow?.stop(), main?.stop(), logs?.stop()]);
+  });
+
+  beforeEach(() => {
+    main.reset();
+    logs.reset();
+  });
+
+  test("with a logs endpoint set, every eth_getLogs goes to it, and nothing else does but its chain-id check", async () => {
+    await caughtUp(split.url);
+    const l = await launchCoin(await evmWallet(), { firstBuy: 10n ** 15n });
+    await swapExactIn(await evmWallet(), l, "buy", 10n ** 15n);
+    main.reset();
+    logs.reset();
+
+    await caughtUp(split.url);
+    // The site's reads: the chain's head, the coin the run wrote, what a launch is offered.
+    const chains = ChainList.parse(await get(split.url, "/v1/chains"));
+    expect(chains.chains.find((c) => c.chain === "robinhood")?.indexer.head).not.toBeNull();
+    await get(split.url, `/v1/launches/${l.coin}`);
+    await get(split.url, "/v1/chains/robinhood/launch-options");
+
+    expect(logs.calls.eth_getLogs).toBeGreaterThan(0);
+    expect(Object.keys(logs.calls).sort()).toEqual(["eth_chainId", "eth_getLogs"]);
+    expect(main.calls.eth_getLogs).toBeUndefined();
+    // The launch's receipt, its coin's name and ticker, the heads: all through the main endpoint.
+    expect(main.calls.eth_getBlockByNumber).toBeGreaterThan(0);
+    expect(main.calls.eth_getTransactionReceipt).toBeGreaterThan(0);
+    expect(main.calls.eth_call).toBeGreaterThan(0);
+  });
+
+  test("unset, every call goes to <CHAIN>_RPC_URL, eth_getLogs included", async () => {
+    await caughtUp(single.url);
+    const l = await launchCoin(await evmWallet());
+    main.reset();
+    await caughtUp(single.url);
+    await get(single.url, `/v1/launches/${l.coin}`);
+
+    expect(main.calls.eth_getLogs).toBeGreaterThan(0);
+    expect(main.calls.eth_getTransactionReceipt).toBeGreaterThan(0);
+    expect(logs.calls).toEqual({});
+  });
+
+  test("a range the logs endpoint refuses is halved there, and the main endpoint is never asked for logs", async () => {
+    logs.behaviour.maxLogRange = 24;
+    const { status, run, error } = await indexerRun(narrow.url, 120);
+    expect(status, error ?? "").toBe("succeeded");
+    expect(run!.logBlockRange).toBeLessThanOrEqual(24);
+    expect(logs.logRanges).toContain(48);
+    expect(logs.logRanges.some((w) => w <= 24)).toBe(true);
+    expect(main.logRanges).toEqual([]);
+    logs.behaviour.maxLogRange = null;
+    await caughtUp(narrow.url);
+  });
+
+  test("a logs endpoint that answers for another chain is refused by name", async () => {
+    const wrong = logs.fail({ method: "eth_chainId", fault: { result: "0xb626" } });
+    try {
+      const { http, status, text } = await indexerRun(split.url);
+      expect([http, status]).toEqual([500, "failed"]);
+      expect(text).toContain("ROBINHOOD_LOGS_RPC_URL answers for chain 46630, but the deployment is on Robinhood Chain (4663)");
+    } finally {
+      wrong.stop();
+    }
+    await caughtUp(split.url);
+  });
+
+  test("the logs endpoint's URL never reaches a job's record: an error from it names the variable instead", async () => {
+    const down = logs.fail({ method: "eth_getLogs", fault: { http: 503 } });
+    try {
+      const { http, status, text } = await indexerRun(split.url);
+      expect([http, status]).toEqual([500, "failed"]);
+      expect(down.answered()).toBeGreaterThan(0);
+      expect(text).not.toContain(logs.url);
+      expect(text).not.toContain(logs.url.replace("http://", ""));
+      expect(text).toContain("<ROBINHOOD_LOGS_RPC_URL>");
+    } finally {
+      down.stop();
+    }
+    await caughtUp(split.url);
+  });
+});

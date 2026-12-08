@@ -9,7 +9,9 @@ export type RpcFault =
   /** A JSON-RPC error in a 200, as a node answers one: -32603 "Internal error" for a provider's own failure. */
   | { rpc: { code: number; message: string; data?: unknown } }
   /** An HTTP status with a provider's body: 429 for a rate limit (Alchemy's wording is the default), 503 for an outage. */
-  | { http: number; message?: string };
+  | { http: number; message?: string }
+  /** An answer of the stand-in's own, as another chain's node answers (`eth_chainId`, #320). */
+  | { result: unknown };
 
 /**
  * One fault: the calls it applies to and what they are answered. `data` is a prefix of an `eth_call`'s calldata (a
@@ -92,6 +94,7 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
       const answered = answeredBy.get(rule) ?? 0;
       if (rule.times !== undefined && answered >= rule.times) continue;
       answeredBy.set(rule, answered + 1);
+      if ("result" in rule.fault) return { body: { jsonrpc: "2.0", id: call.id, result: rule.fault.result } };
       if ("rpc" in rule.fault) return { body: error(call.id, rule.fault.rpc.code, rule.fault.rpc.message, rule.fault.rpc.data) };
       const message = rule.fault.message ?? (rule.fault.http === 429 ? RATE_LIMIT_MESSAGE : "upstream unavailable");
       return { http: rule.fault.http, body: error(call.id, rule.fault.http === 429 ? 429 : -32000, message) };
