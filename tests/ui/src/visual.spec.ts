@@ -199,11 +199,14 @@ test("asset page with the picker open, and with a search typed", async ({ page }
   await box.focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("listbox", { name: "Assets" }).getByRole("option")).toHaveCount(6);
-  await expect(page.locator("[role=listbox] img").first()).toHaveJSProperty("complete", true);
+  // Every row's logo drawn before the shot: the list is made when it opens, and its pictures load after.
+  const logosIn = () => page.locator("[role=listbox] img").evaluateAll((imgs) => imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0));
+  await expect.poll(logosIn).toBe(true);
   await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot("asset-picker.png", { mask: dynamic(page) });
   await box.fill("us");
   await expect(page.getByRole("listbox", { name: "Assets" }).getByRole("option", { selected: true })).toContainText("USDC");
+  await expect.poll(logosIn).toBe(true);
   await expect(page).toHaveScreenshot("asset-picker-search.png", { mask: dynamic(page) });
 });
 

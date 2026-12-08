@@ -120,8 +120,8 @@ test("the picker works from the keyboard: the arrows move through every asset un
   for (let i = 0; i < 20 && !(await picker(page).evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(picker(page)).toBeFocused();
   await expect(picker(page)).toHaveAttribute("aria-expanded", "false");
-  // The focus shows: the site's ring around the box.
-  expect(await picker(page).evaluate((el) => getComputedStyle(el.closest("label")!).boxShadow)).not.toBe("none");
+  // The focus shows: the site's ring around the box, once its short transition has begun.
+  await expect.poll(() => picker(page).evaluate((el) => getComputedStyle(el.closest("label")!).boxShadow)).not.toBe("none");
 
   // An arrow opens the list: every group of the directory in its order, each with its count, and the first row marked.
   await page.keyboard.press("ArrowDown");
@@ -178,10 +178,10 @@ test("the picker opens under the pointer too, and the directory is one click fro
   await options(page).filter({ hasText: "JTO" }).click();
   await expect(page).toHaveURL(`/assets/${QUOTES.JTO.toBase58()}`);
   await expect(page.getByRole("heading", { level: 1, name: "JTO" })).toBeVisible();
-  // A click anywhere else closes it.
+  // A click anywhere else closes it. The list hangs over the title, so the click lands on the facts under it.
   await picker(page).click();
   await expect(page.getByRole("listbox", { name: "Assets" })).toBeVisible();
-  await page.getByRole("heading", { level: 1, name: "JTO" }).click();
+  await page.getByLabel("JTO facts").getByText("Token program").click();
   await expect(page.getByRole("listbox", { name: "Assets" })).toHaveCount(0);
 
   // The directory: beside the box, at the list's foot with how many assets there are, and at the page's foot.

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Chain, EvmChain, EvmQuoteAsset } from "@launchpad/contract";
-import { getEvmQuoteAsset, getPlatform, getQuoteAsset, listChains, listEvmQuoteAssets, listLaunches, listLaunchQuotes, listQuotes } from "@/lib/api";
+import { getEvmQuoteAsset, getPlatform, getQuoteAsset, listChains, listLaunches, listLaunchQuotes } from "@/lib/api";
 import {
-  assetKind, ASSETS_DIRECTORY, CATEGORY_NOTES, evmAssetKind, evmAssetNote, formatUsd, graduationInWords, marketNote, marketTitle, pickerAssets, tokenProgramName,
+  assetKind, ASSETS_DIRECTORY, CATEGORY_NOTES, evmAssetKind, evmAssetNote, formatUsd, graduationInWords, marketNote, marketTitle, tokenProgramName,
 } from "@/lib/assets";
 import { CHAIN_NAMES, evmChainsOf } from "@/lib/chains";
 import { isSol, multiplierWords, quotePriceShown, quoteTicker } from "@/lib/format";
@@ -12,7 +12,6 @@ import { breadcrumbList, pageMeta } from "@/lib/meta";
 import { siteOrigin } from "@/lib/origin";
 import { visitorChains } from "@/lib/visitorChains";
 import { Address } from "@/components/Address";
-import { AssetPicker } from "@/components/AssetPicker";
 import { CoinTable } from "@/components/CoinTable";
 import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
@@ -40,18 +39,6 @@ async function shownEvmAsset(address: string, chains: readonly Chain[]): Promise
     if (quote) return { chain, quote };
   }
   return null;
-}
-
-/**
- * Every asset the picker offers this visitor (#325): Solana's registry and each EVM chain they are shown. A chain
- * whose list can't be read just now is left out, as the directory leaves it out, never the page.
- */
-async function pickerFor(chains: readonly Chain[]) {
-  const [{ quotes }, evmLists] = await Promise.all([
-    listQuotes(),
-    Promise.all(evmChainsOf(chains).map((chain) => listEvmQuoteAssets(chain).catch(() => null))),
-  ]);
-  return pickerAssets(quotes, evmLists.filter((list) => list !== null));
 }
 
 /**
@@ -89,8 +76,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 /**
- * One Quote Asset (ADR 0010, reworked in #135, chart first since #325, when Assets began to open on this page): the
- * asset picker as the page's first control, the title with the asset's price beside it, then TradingView's chart of the
+ * One Quote Asset (ADR 0010, reworked in #135, chart first since #325, when Assets began to open on this page): under
+ * the asset picker, which the layout holds, the title with the asset's price beside it, then TradingView's chart of the
  * market behind it (#124) or, where none is known, that place saying so; under it the facts a Creator or trader checks
  * before pairing with it in one definition list, the coins already paired with it as the board lists them, and under
  * "Further information" what its mint and the token list say about it, the one place on the site those facts sit
@@ -102,11 +89,10 @@ export default async function AssetPage({ params }: Props) {
   const quote = await getQuoteAsset(mint);
   if (!quote) notFound();
   const chains = await visitorChains();
-  const [platform, paired, inUse, picker] = await Promise.all([
+  const [platform, paired, inUse] = await Promise.all([
     getPlatform(),
     listLaunches({ chains, quote: mint, sort: "market_cap", limit: COINS_SHOWN }),
     listLaunchQuotes(chains),
-    pickerFor(chains),
   ]);
   const ticker = quoteTicker(quote);
   const origin = await siteOrigin();
@@ -122,7 +108,6 @@ export default async function AssetPage({ params }: Props) {
   return (
     <article className={`shell ${styles.page}`}>
       <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", ASSETS_DIRECTORY], [ticker, `/assets/${quote.mint}`]])} />
-      <AssetPicker assets={picker} current={quote.mint} />
       <header className={styles.head}>
         <QuoteLogo quote={quote} size={64} />
         <div className={styles.titles}>
@@ -264,20 +249,19 @@ export default async function AssetPage({ params }: Props) {
  * Stock Token and nothing else) and its chain in plain text; its Listing (the start price and the Graduation multiple),
  * a Stock Token's multiplier in force, through which every amount is shown, and its contract on the chain's explorer;
  * the coins paired with it; and under "Further information" its Quote Risk Labels, the issuer's powers among them.
- * The same picker comes first and the chart's place second (#325), which says no market is charted for the chain's
- * assets, since the API names none. An asset no EVM chain the visitor is shown lists is a 404.
+ * The same picker is over it and the chart's place comes first under the title (#325), saying no market is charted
+ * for the chain's assets, since the API names none. An asset no EVM chain the visitor is shown lists is a 404.
  */
 async function EvmAssetPage({ address }: { address: string }) {
   const chains = await visitorChains();
   const found = await shownEvmAsset(address, chains);
   if (!found) notFound();
   const { chain, quote } = found;
-  const [platform, paired, inUse, chainList, picker] = await Promise.all([
+  const [platform, paired, inUse, chainList] = await Promise.all([
     getPlatform(),
     listLaunches({ chains, chain, quote: quote.mint, sort: "market_cap", limit: COINS_SHOWN }),
     listLaunchQuotes(chains, chain),
     listChains().catch(() => null),
-    pickerFor(chains),
   ]);
   const chainName = chainList?.chains.find((c) => c.chain === chain)?.name ?? CHAIN_NAMES[chain];
   const explorer = chainList?.chains.find((c) => c.chain === chain)?.explorer ?? null;
@@ -295,7 +279,6 @@ async function EvmAssetPage({ address }: { address: string }) {
   return (
     <article className={`shell ${styles.page}`}>
       <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", ASSETS_DIRECTORY], [ticker, `/assets/${quote.mint}`]])} />
-      <AssetPicker assets={picker} current={quote.mint} />
       <header className={styles.head}>
         <QuoteLogo quote={quote} size={64} />
         <div className={styles.titles}>

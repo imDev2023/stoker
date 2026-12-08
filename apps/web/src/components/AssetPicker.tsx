@@ -1,14 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useState, useTransition, type KeyboardEvent, type MouseEvent } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useId, useMemo, useRef, useState, useTransition, type KeyboardEvent, type MouseEvent } from "react";
 import { ASSETS_DIRECTORY, pickerList, type PickerAsset } from "@/lib/assets";
 import { quoteTicker } from "@/lib/format";
 import { QuoteLogo } from "./QuoteLogo";
 import styles from "./AssetPicker.module.css";
 
 const hrefOf = (asset: PickerAsset) => `/assets/${asset.mint}`;
+
+/** Whether an asset is the one whose page is open: by its address as the page's own names it, an EVM chain's in any case. */
+const isAt = (asset: PickerAsset, address: string | undefined) =>
+  address !== undefined && (asset.mint === address || (address.startsWith("0x") && asset.mint.toLowerCase() === address.toLowerCase()));
 
 /** The name, unless it only repeats the ticker or the heading the row sits under ("Solana" under Solana). */
 function distinctName(asset: PickerAsset) {
@@ -24,11 +28,14 @@ function distinctName(asset: PickerAsset) {
  * and names the row in view (`aria-activedescendant`), the arrows move through the rows, Enter opens the one marked
  * (the closest match as soon as something is typed), Escape closes the list and then clears the box. Each row is a
  * link, so it opens in a new tab like any other. The directory is one step back: "Browse all assets" beside the box,
- * and again at the list's foot with how many there are.
+ * and again at the list's foot with how many there are. The assets' layout holds it, so it stays mounted from one
+ * asset's page to the next: the box keeps the focus after Enter, and the asset on view is read from the address.
  */
-export function AssetPicker({ assets, current }: { assets: PickerAsset[]; current: string }) {
+export function AssetPicker({ assets }: { assets: PickerAsset[] }) {
   const id = useId();
   const router = useRouter();
+  const root = useRef<HTMLDivElement>(null);
+  const { mint: current } = useParams<{ mint?: string }>();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   // The row the arrows stand on; null until one is pressed, when the first row of a search is the one Enter opens.
@@ -54,6 +61,18 @@ export function AssetPicker({ assets, current }: { assets: PickerAsset[]; curren
     setOpen(false);
     setCursor(null);
   }
+
+  // A press anywhere outside closes the list, where a browser leaves the focus in the box (a tap on plain text on a phone).
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && root.current?.contains(e.target)) return;
+      setOpen(false);
+      setCursor(null);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
 
   /** Opens an asset's page, and says which while the page is on its way. */
   function go(asset: PickerAsset) {
@@ -98,7 +117,7 @@ export function AssetPicker({ assets, current }: { assets: PickerAsset[]; curren
   }
 
   return (
-    <div className={styles.picker}>
+    <div ref={root} className={styles.picker}>
       <div className={styles.box}>
         <label className={`input ${styles.field}`}>
           <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
@@ -142,7 +161,7 @@ export function AssetPicker({ assets, current }: { assets: PickerAsset[]; curren
                   </div>
                   {g.assets.map((asset, i) => {
                     const index = g.start + i;
-                    const here = asset.mint === current;
+                    const here = isAt(asset, current);
                     const name = distinctName(asset);
                     return (
                       <Link
