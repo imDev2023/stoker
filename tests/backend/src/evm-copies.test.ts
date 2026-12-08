@@ -64,8 +64,9 @@ describe.skipIf(!hasEvm)("Copy Protection across chains", () => {
     const coin = await coinPage(p.coin);
     expect(coin.copyOf).toBeNull();
     const protectedCoin = { mint: p.coin, chain: "robinhood", symbol: ticker, name, protectedUntil: coin.protection.until };
-    // A coin is protected from its launch's own time. The fork stamps blocks mined in one second a second apart, so its
-    // clock can stand a few seconds ahead of the wall's, which no real chain's does: wait for the wall clock to pass it.
+    // A coin is protected from its launch's own time, and the fork's clock was met ahead of the wall's, which no real
+    // chain's is: wait for the wall clock to pass it. (Not because blocks of one second are stamped a second apart, as
+    // was thought: #327 measured that they share their second. The cause is not known.)
     await new Promise((r) => setTimeout(r, Math.max(0, new Date(coin.createdAt).getTime() - Date.now() + 1_000)));
 
     const copier = await fundedWallet();
