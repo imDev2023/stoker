@@ -8,12 +8,13 @@ import type { Bindings, Config } from "../../env";
  * anyone may make and the chain's Volume Rebates, and the ladder key, which raises a coin's Creator Tier. Each is the
  * Worker secret `<CHAIN>_KEEPER_KEY` or `<CHAIN>_LADDER_KEY`, a 32-byte hex private key, and either may be absent: the
  * jobs that need it then do nothing on that chain and say so. The round key, `<CHAIN>_ROUND_KEY`, posts each Reward
- * Round's Round Root to the Distributor (#255, ADR 0029); without it rounds are computed and wait. Its Indexer is also given the
+ * Round's Round Root to the Distributor (#255, ADR 0029); without it rounds are computed and wait. `logsRpcUrl` is the
+ * chain's endpoint for logs alone (#320), or null when its logs are read through `rpcUrl` too. Its Indexer is also given the
  * platform's own settings a launch's record is written with (#253): where coins' permanent metadata is read, and how
  * long Copy Protection lasts.
  */
 export type EvmChainConfig = EvmDeployment & {
-  profile: EvmChainProfile; rpcUrl: string; keeperKey: Hex | null; ladderKey: Hex | null; roundKey: Hex | null; platform?: Pick<Config, "arweave" | "copyProtectionSeconds" | "holdingDaySeconds">;
+  profile: EvmChainProfile; rpcUrl: string; logsRpcUrl: string | null; keeperKey: Hex | null; ladderKey: Hex | null; roundKey: Hex | null; platform?: Pick<Config, "arweave" | "copyProtectionSeconds" | "holdingDaySeconds">;
 };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -73,6 +74,8 @@ function deployment(raw: unknown, i: number): EvmDeployment {
  * API reads Solana alone until a deployment of the contracts exists there (#251); the devnet rehearsal reads testnet
  * 46630's (#257), named `robinhood-testnet` and read as `robinhood`, with its secrets under that name (`ROBINHOOD_RPC_URL`). Each chain's RPC is
  * the secret `<CHAIN>_RPC_URL` (`ROBINHOOD_RPC_URL`), whose key is never logged; a deployment without one is refused.
+ * `<CHAIN>_LOGS_RPC_URL`, when set, carries every `eth_getLogs` and `<CHAIN>_RPC_URL` everything else (#320): a public
+ * endpoint takes wide log reads but throttles point reads, and a keyed provider's free tier the other way round.
  */
 export function evmChains(env: Bindings): EvmChainConfig[] {
   if (!env.EVM_DEPLOYMENTS) return [];
@@ -85,18 +88,23 @@ export function evmChains(env: Bindings): EvmChainConfig[] {
   return deployments.map((d) => {
     const rpcUrl = (env as unknown as Record<string, string | undefined>)[`${d.chain.toUpperCase()}_RPC_URL`];
     if (!rpcUrl) throw new Error(`EVM_DEPLOYMENTS names ${d.chain}, but ${d.chain.toUpperCase()}_RPC_URL is not set`);
-    return { ...d, profile: EVM_NETWORKS[d.network ?? d.chain], rpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`),
+    const logsRpcUrl = (env as unknown as Record<string, string | undefined>)[`${d.chain.toUpperCase()}_LOGS_RPC_URL`] || null;
+    return { ...d, profile: EVM_NETWORKS[d.network ?? d.chain], rpcUrl, logsRpcUrl, keeperKey: serverKey(env, `${d.chain.toUpperCase()}_KEEPER_KEY`), ladderKey: serverKey(env, `${d.chain.toUpperCase()}_LADDER_KEY`),
       roundKey: serverKey(env, `${d.chain.toUpperCase()}_ROUND_KEY`),
     };
   });
 }
 
 /**
- * An error from a chain's RPC with its URL taken out: viem names the URL it called in every request error, and an RPC
- * URL carries the provider's key, which must never reach a log, a job's record or the operator's alert.
+ * An error from a chain's RPC with its URLs taken out, the logs endpoint's too (#320): viem names the URL it called in
+ * every request error, and an RPC URL carries the provider's key, which must never reach a log, a job's record or the
+ * operator's alert. The longer URL goes first, so one that begins with the other is never left half named.
  */
-export function withoutRpcUrl(e: unknown, c: Pick<EvmChainConfig, "chain" | "rpcUrl">): Error {
-  const message = String((e as Error)?.message ?? e).replaceAll(c.rpcUrl, `<${c.chain.toUpperCase()}_RPC_URL>`);
+export function withoutRpcUrl(e: unknown, c: Pick<EvmChainConfig, "chain" | "rpcUrl" | "logsRpcUrl">): Error {
+  const name = c.chain.toUpperCase();
+  const urls: [string, string][] = [[c.rpcUrl, `<${name}_RPC_URL>`], ...(c.logsRpcUrl ? [[c.logsRpcUrl, `<${name}_LOGS_RPC_URL>`] as [string, string]] : [])];
+  let message = String((e as Error)?.message ?? e);
+  for (const [url, label] of urls.sort((a, b) => b[0].length - a[0].length)) message = message.replaceAll(url, label);
   return new Error(message);
 }
 
