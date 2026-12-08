@@ -3,7 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Chain, EvmChain, EvmQuoteAsset } from "@launchpad/contract";
 import { getEvmQuoteAsset, getPlatform, getQuoteAsset, listChains, listLaunches, listLaunchQuotes } from "@/lib/api";
-import { assetKind, CATEGORY_NOTES, evmAssetKind, evmAssetNote, formatUsd, graduationInWords, marketNote, marketTitle, tokenProgramName } from "@/lib/assets";
+import {
+  assetKind, ASSETS_DIRECTORY, CATEGORY_NOTES, evmAssetKind, evmAssetNote, formatUsd, graduationInWords, marketNote, marketTitle, tokenProgramName,
+} from "@/lib/assets";
 import { CHAIN_NAMES, evmChainsOf } from "@/lib/chains";
 import { isSol, multiplierWords, quotePriceShown, quoteTicker } from "@/lib/format";
 import { breadcrumbList, pageMeta } from "@/lib/meta";
@@ -24,6 +26,8 @@ import styles from "./page.module.css";
 type Props = { params: Promise<{ mint: string }> };
 
 const COINS_SHOWN = 8;
+/** A price read longer ago than this is marked wherever the page shows it, so nobody trusts it unawares. */
+const STALE_AFTER = 3600;
 
 /** An asset on an EVM chain is named by its contract's address, which no Solana mint can be taken for: base58 has no 0. */
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -35,6 +39,18 @@ async function shownEvmAsset(address: string, chains: readonly Chain[]): Promise
     if (quote) return { chain, quote };
   }
   return null;
+}
+
+/**
+ * Where the chart would be, for an asset with no market to chart (#325): the page keeps its order, and this place says
+ * so in the one empty state, never a blank frame.
+ */
+function NoMarket({ ticker, children }: { ticker: string; children: string }) {
+  return (
+    <section aria-label={`${ticker} market`}>
+      <EmptyState title={`No market chart for ${ticker}`}>{children}</EmptyState>
+    </section>
+  );
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -60,10 +76,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 /**
- * One Quote Asset (ADR 0010, reworked in #135): the facts a Creator or trader checks before pairing with it in one
- * definition list, TradingView's chart of the market behind it when one is known (#124), the coins already paired
- * with it as the board lists them, and under "Further information" what its mint and the token list say about it,
- * the one place on the site those facts sit beside its name. "Stoke a coin paired with X" is the page's one action.
+ * One Quote Asset (ADR 0010, reworked in #135, chart first since #325, when Assets began to open on this page): under
+ * the asset picker, which the layout holds, the title with the asset's price beside it, then TradingView's chart of the
+ * market behind it (#124) or, where none is known, that place saying so; under it the facts a Creator or trader checks
+ * before pairing with it in one definition list, the coins already paired with it as the board lists them, and under
+ * "Further information" what its mint and the token list say about it, the one place on the site those facts sit
+ * beside its name. "Stoke a coin paired with X" is the page's one action, and the directory is one step back.
  */
 export default async function AssetPage({ params }: Props) {
   const { mint } = await params;
@@ -85,14 +103,25 @@ export default async function AssetPage({ params }: Props) {
   const kind = assetKind(quote);
   const name = quote.name && quote.name.toLowerCase() !== quote.symbol?.toLowerCase() ? quote.name : null;
   const subtitle = [name, kind].filter((s, i, all) => s && all.indexOf(s) === i).join(" · ");
+  const stale = quote.price !== null && now - new Date(quote.price.at).getTime() > STALE_AFTER * 1000;
 
   return (
     <article className={`shell ${styles.page}`}>
-      <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", "/assets"], [ticker, `/assets/${quote.mint}`]])} />
+      <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", ASSETS_DIRECTORY], [ticker, `/assets/${quote.mint}`]])} />
       <header className={styles.head}>
         <QuoteLogo quote={quote} size={64} />
         <div className={styles.titles}>
-          <h1 className={`t-h1 ${styles.ticker}`}>{ticker}</h1>
+          <div className={styles.titleRow}>
+            <h1 className={`t-h1 ${styles.ticker}`}>{ticker}</h1>
+            {/* The price beside the name, in dollars where the registry has them: the figure a visitor came for. Its age is with the facts. */}
+            {quote.price && (
+              <p className={styles.headline} data-headline-price>
+                <span className="visually-hidden">Price </span>
+                <span className="price">{quote.price.usd ? formatUsd(quote.price.usd) : <><Price value={Number(quote.price.sol)} /> SOL</>}</span>
+                {stale && <span className="tag tag-caution">Stale</span>}
+              </p>
+            )}
+          </div>
           <p className={styles.name}>{subtitle}</p>
           <p className={styles.note}>{CATEGORY_NOTES[quote.category]}</p>
         </div>
@@ -105,6 +134,18 @@ export default async function AssetPage({ params }: Props) {
         </div>
       </header>
 
+      {quote.market ? (
+        <section className={`card ${styles.card}`} aria-labelledby="market-title">
+          <div className={styles.marketHead}>
+            <h2 id="market-title" className={`t-h3 ${styles.cardTitle}`}>{marketTitle(quote.market)}</h2>
+            <p className={styles.cardNote}>{marketNote(ticker, quote.category)}</p>
+          </div>
+          <MarketChart market={quote.market} />
+        </section>
+      ) : (
+        <NoMarket ticker={ticker}>{`TradingView charts no market known to stand behind ${ticker}, so there is no chart to draw. Its facts and the coins paired with it follow.`}</NoMarket>
+      )}
+
       <dl className={`card ${styles.facts}`} aria-label={`${ticker} facts`}>
         <div>
           <dt>Price</dt>
@@ -114,7 +155,7 @@ export default async function AssetPage({ params }: Props) {
                 <span className="mono">{quote.price.usd ? formatUsd(quote.price.usd) : <><Price value={Number(quote.price.sol)} /> SOL</>}</span>
                 {quote.price.usd && !isSol(quote) && <span className={styles.aside}><Price value={Number(quote.price.sol)} /> SOL</span>}
                 {/* Priced when the registry last read the market; a reading older than an hour is marked, so nobody trusts it unawares. */}
-                <span className={styles.aside} data-priced>priced <RelativeTime iso={quote.price.at} now={now} staleAfter={3600} /></span>
+                <span className={styles.aside} data-priced>priced <RelativeTime iso={quote.price.at} now={now} staleAfter={STALE_AFTER} /></span>
               </>
             ) : (
               "No reliable price"
@@ -170,14 +211,6 @@ export default async function AssetPage({ params }: Props) {
         ))}
       </dl>
 
-      {quote.market && (
-        <section className={`card ${styles.card}`} aria-labelledby="market-title">
-          <h2 id="market-title" className={`t-h3 ${styles.cardTitle}`}>{marketTitle(quote.market)}</h2>
-          <p className={styles.cardNote}>{marketNote(ticker, quote.category)}</p>
-          <MarketChart market={quote.market} />
-        </section>
-      )}
-
       <section className={styles.coins} aria-labelledby="paired-coins-title">
         <div className={styles.coinsHead}>
           <h2 id="paired-coins-title" className={`t-h3 ${styles.cardTitle}`}>Coins priced in {ticker}</h2>
@@ -206,7 +239,7 @@ export default async function AssetPage({ params }: Props) {
         <QuoteLabelList quote={quote} />
       </section>
 
-      <Link href="/assets" className={`button button-ghost ${styles.back}`}>All assets</Link>
+      <Link href={ASSETS_DIRECTORY} className={`button button-ghost ${styles.back}`}>All assets</Link>
     </article>
   );
 }
@@ -216,7 +249,8 @@ export default async function AssetPage({ params }: Props) {
  * Stock Token and nothing else) and its chain in plain text; its Listing (the start price and the Graduation multiple),
  * a Stock Token's multiplier in force, through which every amount is shown, and its contract on the chain's explorer;
  * the coins paired with it; and under "Further information" its Quote Risk Labels, the issuer's powers among them.
- * An asset no EVM chain the visitor is shown lists is a 404.
+ * The same picker is over it and the chart's place comes first under the title (#325), saying no market is charted
+ * for the chain's assets, since the API names none. An asset no EVM chain the visitor is shown lists is a 404.
  */
 async function EvmAssetPage({ address }: { address: string }) {
   const chains = await visitorChains();
@@ -244,7 +278,7 @@ async function EvmAssetPage({ address }: { address: string }) {
 
   return (
     <article className={`shell ${styles.page}`}>
-      <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", "/assets"], [ticker, `/assets/${quote.mint}`]])} />
+      <JsonLd data={breadcrumbList(origin, [["Home", "/"], ["Assets", ASSETS_DIRECTORY], [ticker, `/assets/${quote.mint}`]])} />
       <header className={styles.head}>
         <QuoteLogo quote={quote} size={64} />
         <div className={styles.titles}>
@@ -256,6 +290,8 @@ async function EvmAssetPage({ address }: { address: string }) {
           <Link href={launchHref} className="button button-primary">Stoke a coin paired with {ticker}</Link>
         </div>
       </header>
+
+      <NoMarket ticker={ticker}>{`No market is charted for assets on ${chainName} yet, so there is no chart to draw. Its terms and the coins paired with it follow.`}</NoMarket>
 
       <dl className={`card ${styles.facts}`} aria-label={`${ticker} facts`}>
         <div>
@@ -336,7 +372,7 @@ async function EvmAssetPage({ address }: { address: string }) {
         <QuoteLabelList quote={quote} family="evm" />
       </section>
 
-      <Link href="/assets" className={`button button-ghost ${styles.back}`}>All assets</Link>
+      <Link href={ASSETS_DIRECTORY} className={`button button-ghost ${styles.back}`}>All assets</Link>
     </article>
   );
 }

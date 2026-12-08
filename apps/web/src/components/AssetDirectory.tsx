@@ -26,6 +26,7 @@ const COLUMNS = [
 const distinctName = (q: QuoteAsset) => (q.name && q.name.toLowerCase() !== q.symbol?.toLowerCase() ? q.name : null);
 
 /**
+ * The directory at `/assets/all` (#325: Assets itself opens on one asset's chart, and this list is one step back).
  * Every Quote Asset the registry quotes, in the terminal look (#135): the kinds as chips with their counts, a search,
  * and one row an asset, grouped by kind under headings that stay put as the list scrolls, fifty rows a page. Names
  * are in the sans and only the figures in mono; a tag marks the exception (an asset that can't be launched against),
@@ -94,7 +95,7 @@ export function AssetDirectory({ quotes, inUse, initialQuery }: { quotes: QuoteA
   return (
     <section className={`shell ${styles.section}`} aria-labelledby="assets-title">
       <div className={styles.head}>
-        <h1 id="assets-title" className={`t-h1 ${styles.title}`}>Assets</h1>
+        <h1 id="assets-title" className={`t-h1 ${styles.title}`}>All assets</h1>
         <span className={styles.count}>
           {quotes.length.toLocaleString("en-US")} assets, {launchable.toLocaleString("en-US")} launchable
         </span>

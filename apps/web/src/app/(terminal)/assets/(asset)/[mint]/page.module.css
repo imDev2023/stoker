@@ -1,9 +1,9 @@
-/* One Quote Asset: its head, one list of facts, the market behind it, the coins priced in it and what is known about it. */
+/* One Quote Asset, under the picker its layout holds: its head, the market behind it, one list of facts, the coins priced in it and what is known about it. */
 .page {
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding-top: clamp(28px, 4vw, 40px);
+  padding-top: 24px;
   padding-bottom: 80px;
 }
 
@@ -22,9 +22,29 @@
   min-width: 0;
 }
 
+/* The ticker and its price on one line, the price a step down from the name; a long ticker sends the price to the next. */
+.titleRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  min-width: 0;
+}
+
 .ticker {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.headline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--text-figure-lg);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
 }
 
 .name {
@@ -140,6 +160,14 @@
   font-size: var(--text-ui);
   color: var(--ink-3);
   text-wrap: pretty;
+}
+
+/* The chart's card: its title and what it shows on one line where there is room, so the chart itself starts higher. */
+.marketHead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 
 /* The coins paired with the asset, as the board lists them: the heading over the same table. */

@@ -1,9 +1,21 @@
-import { QuoteCategory, QuoteIssuer, type EvmQuoteAsset, type QuoteAsset, type QuoteMarket, type QuoteRef } from "@launchpad/contract";
+import { QuoteCategory, QuoteIssuer, type EvmQuoteAsset, type EvmQuoteAssetList, type QuoteAsset, type QuoteMarket, type QuoteRef } from "@launchpad/contract";
 import { CATEGORY_LABELS, CATEGORY_ORDER, ISSUER_LABELS, inChip, kindOf } from "./board";
 import { STOCK_KIND } from "./chains";
-import { formatPrice, formatUnits, SOL_DECIMALS } from "./format";
+import { formatPrice, formatUnits, SOL_DECIMALS, WSOL_MINT } from "./format";
 
-/** The assets page (ADR 0010): every Quote Asset the registry quotes, grouped by what it is, searched and filtered. */
+/**
+ * The assets section (ADR 0010, #325): `/assets` opens on one asset's page, chart first, and the directory, every Quote
+ * Asset the registry quotes, grouped by what it is, searched and filtered, sits one step back at a path of its own.
+ */
+
+/** The asset `/assets` opens on (#325): SOL, the pairing most coins start with. The one place the default is named. */
+export const DEFAULT_ASSET = WSOL_MINT;
+
+/** The directory's path (#325). `all` can never be an asset's address: base58 has no "l", and it is no 0x address. */
+export const ASSETS_DIRECTORY = "/assets/all";
+
+/** The directory's own queries: a link to `/assets` carrying one of them was a link to the directory, and still lands there. */
+export const DIRECTORY_PARAMS = ["category", "issuer", "q", "page"] as const;
 
 /** One line under each group's heading on the assets page: what belongs in it, in the site's words. */
 export const CATEGORY_NOTES: Record<QuoteCategory, string> = {
@@ -97,6 +109,61 @@ export function searchQuotes<T extends Pick<QuoteRef, "mint" | "symbol" | "name"
     .filter((x) => x.r >= 0)
     .sort((x, y) => x.r - y.r || x.i - y.i)
     .map((x) => x.a);
+}
+
+/**
+ * One row of the asset picker (#325): enough of a Quote Asset to find it and to draw its row, and nothing more, since an
+ * asset's page hands the browser every asset the visitor is shown.
+ */
+export type PickerAsset = Pick<QuoteRef, "mint" | "symbol" | "name" | "logo"> & {
+  /** The heading it sits under, the directory's own: a Solana asset's group ("Stocks"), an EVM chain's section ("On Robinhood Chain"). */
+  group: string;
+  /** What the row says at its end where the heading does not say it all: a stock's issuer, an EVM asset's kind. */
+  kind: string | null;
+};
+
+/** The heading an EVM chain's assets sit under, in the directory and in the picker alike. */
+export const chainHeading = (chainName: string) => `On ${chainName}`;
+
+/**
+ * Every asset the picker offers, in the directory's order: Solana's registry by group, each group as the registry
+ * orders it, then each EVM chain's listed assets as the chain's registry lists them.
+ */
+export function pickerAssets(quotes: QuoteAsset[], evmLists: readonly EvmQuoteAssetList[]): PickerAsset[] {
+  return [
+    ...groupAssets(quotes).flatMap((g) =>
+      g.assets.map((q) => ({ mint: q.mint, symbol: q.symbol, name: q.name, logo: q.logo, group: g.label, kind: q.issuer ? ISSUER_LABELS[q.issuer] : null })),
+    ),
+    ...evmLists.flatMap((list) =>
+      list.quotes.map((q) => ({ mint: q.mint, symbol: q.symbol, name: q.name, logo: q.logo, group: chainHeading(list.name), kind: evmAssetKind(q) })),
+    ),
+  ];
+}
+
+/** Rows a group shows before anything is typed: the registry's first few, with the group's whole count in its heading. */
+export const PICKER_GROUP_ROWS = 5;
+/** Rows the picker shows for a search: the closest matches, which is what a visitor who typed is after. */
+export const PICKER_MATCH_ROWS = 30;
+
+export type PickerGroup = { label: string; count: number; assets: PickerAsset[] };
+
+/**
+ * What the picker lists for what was typed (#325). With nothing typed, every group in the directory's order, cut to its
+ * first rows. With a search, the closest matches (`searchQuotes`, by ticker, name or address) under their groups'
+ * headings, the group that holds the closest match first, so the first row is always the asset Enter opens. `count` is
+ * every asset of the group that matched, shown or not, and `matched` every match.
+ */
+export function pickerList(assets: PickerAsset[], query: string): { groups: PickerGroup[]; matched: number } {
+  const searching = query.trim() !== "";
+  const ranked = searchQuotes(assets, query);
+  const byLabel = new Map<string, PickerGroup>();
+  ranked.forEach((asset, i) => {
+    let group = byLabel.get(asset.group);
+    if (!group) byLabel.set(asset.group, (group = { label: asset.group, count: 0, assets: [] }));
+    group.count += 1;
+    if (searching ? i < PICKER_MATCH_ROWS : group.assets.length < PICKER_GROUP_ROWS) group.assets.push(asset);
+  });
+  return { groups: [...byLabel.values()].filter((g) => g.assets.length > 0), matched: ranked.length };
 }
 
 /** The assets that match a query: within the chip, then the search. */

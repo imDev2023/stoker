@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { PlatformInfo, QuoteAsset } from "@launchpad/contract";
+import { ASSETS_DIRECTORY } from "@/lib/assets";
 import { quoteTicker } from "@/lib/format";
 import { cycleQuotes, quoteKind } from "@/lib/landing";
 import { PairMark } from "./PairMark";
@@ -25,7 +26,7 @@ export function Ideas({ quotes }: { platform: PlatformInfo; quotes: QuoteAsset[]
           <p className={`t-body ${styles.body}`}>
             A coin trades in the asset its Creator picked: SOL, a stablecoin, a tokenized stock or any of the {count} assets Raydium quotes. Its price, its Graduation Target and every trade are in that asset, and nothing else.
           </p>
-          <Link href="/assets" className={styles.link}>All {count} assets, grouped <span aria-hidden>→</span></Link>
+          <Link href={ASSETS_DIRECTORY} className={styles.link}>All {count} assets, grouped <span aria-hidden>→</span></Link>
         </div>
         <div className={`col-6 ${styles.visual}`}>
           {examples.length > 0 && (

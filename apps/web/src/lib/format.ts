@@ -5,7 +5,8 @@ export function quoteTicker(quote: Pick<QuoteRef, "mint" | "symbol">) {
   return quote.symbol ?? shortAddress(quote.mint);
 }
 
-const WSOL_MINT = "So11111111111111111111111111111111111111112";
+/** SOL as a Quote Asset: the wrapped mint every list names it by. */
+export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 /** SOL's decimals: lamports per SOL is 10^9. */
 export const SOL_DECIMALS = 9;
 
