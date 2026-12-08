@@ -158,7 +158,7 @@ test("board sorted by market cap, stablecoin pairs only", async ({ page }) => {
 });
 
 test("assets page", async ({ page }) => {
-  await page.goto("/assets");
+  await page.goto("/assets/all");
   await snap(page, "assets.png");
 });
 
@@ -176,6 +176,41 @@ test("curated page", async ({ page }) => {
 test("asset page of a tokenized stock, with the coins priced in it", async ({ page }) => {
   await page.goto(`/assets/${QUOTES.NVDAx.toBase58()}`);
   await snap(page, "asset.png");
+});
+
+// What one click on Assets shows (#325): SOL's page as the window holds it, the chart with nothing scrolled.
+test("asset page that Assets opens on, as the window shows it", async ({ page }) => {
+  await page.goto("/assets");
+  await expect(page.getByRole("heading", { level: 1, name: "SOL", exact: true })).toBeVisible();
+  await quietNetwork(page, "asset-opening.png");
+  await page.evaluate(() => document.fonts.ready);
+  await expectHydrated(page);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot("asset-opening.png", { mask: dynamic(page) });
+});
+
+// The picker open on an asset's page (#325): every group of the directory with its count, and the way to the directory.
+test("asset page with the picker open, and with a search typed", async ({ page }) => {
+  await page.goto(`/assets/${QUOTES.NVDAx.toBase58()}`);
+  await quietNetwork(page, "asset-picker.png");
+  await page.evaluate(() => document.fonts.ready);
+  await expectHydrated(page);
+  const box = page.getByRole("combobox", { name: "Find an asset" });
+  await box.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox", { name: "Assets" }).getByRole("option")).toHaveCount(6);
+  await expect(page.locator("[role=listbox] img").first()).toHaveJSProperty("complete", true);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot("asset-picker.png", { mask: dynamic(page) });
+  await box.fill("us");
+  await expect(page.getByRole("listbox", { name: "Assets" }).getByRole("option", { selected: true })).toContainText("USDC");
+  await expect(page).toHaveScreenshot("asset-picker-search.png", { mask: dynamic(page) });
+});
+
+// An asset with no market to chart (#325): the chart's place says so, and the page keeps its order.
+test("asset page of an asset with no market and no price", async ({ page }) => {
+  await page.goto(`/assets/${QUOTES.BULLWHALE.toBase58()}`);
+  await snap(page, "asset-no-market.png");
 });
 
 /**
