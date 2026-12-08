@@ -305,4 +305,53 @@ describe.skipIf(!hasFork)("EVM chain: the Reward Engine with Round Roots, on a s
       await Promise.all([flaky.stop(), standIn.stop()]);
     }
   }, 600_000);
+
+  // Last in the file: it moves the fork's clock past a Round Delay with two false roots never cancelled, so each holds
+  // its unit of the coin's pot for good.
+  test("a false root found after its Round Delay, or still open when the delay ends, is alarmed as past cancelling, naming no cancelRoot", async () => {
+    // #312: the testnet rehearsal's alarms for rounds found days after they were posted told the Guard to call
+    // `cancelRoot` before a time already past, and that call reverts with `DelayOver`.
+    await onStack(own.env, async () => {
+      await swapExactIn(alice, coin, "buy", 2n * 10n ** 17n);
+      await runIndexer(own.env.apiUrl);
+      await runKeeper(own.env.apiUrl);
+      const available = () => clients().public.readContract({ address: evm()!.distributor, abi: distributorAbi, functionName: "availableOf", args: [coin.coin, NATIVE] });
+      expect(await available()).toBeGreaterThan(1n);
+      const thief = (await evmWallet(0n)).address;
+      const rk = clients().wallet(own.env.evm!.serverKeys.round.key);
+      const post = async () => {
+        const round = Number(await clients().public.readContract({ address: evm()!.distributor, abi: distributorAbi, functionName: "roundCount" })) + 1;
+        const root = leafOf(round, coin.coin, thief, 1n);
+        await clients().public.waitForTransactionReceipt({ hash: await rk.writeContract({ address: evm()!.distributor, abi: distributorAbi, functionName: "postRoot", args: [BigInt(round), coin.coin, NATIVE, root, 1n] }) });
+        return { round, root };
+      };
+      const alarmOf = async (round: number) => (await operatorAlerts(own.env.apiUrl)).find((x) => x.kind === "round_root_mismatch" && x.subject === `robinhood:${round}`);
+
+      // One false root is seen inside its delay, and its alarm names the Guard's cancel.
+      const early = await post();
+      await runIndexer(own.env.apiUrl);
+      expect((await alarmOf(early.round))!.message).toContain(`cancelRoot(${early.round})`);
+      // Another is posted and nobody reads it until both delays have ended, as the rehearsal's API met #251's rounds.
+      const late = await post();
+      await warp(Number(await roundDelay()) + 1);
+      const admin = clients().wallet(evm()!.admin.key);
+      for (const r of [early, late]) {
+        await expect(clients().public.simulateContract({ account: admin.account!, address: evm()!.distributor, abi: distributorAbi, functionName: "cancelRoot", args: [BigInt(r.round)] })).rejects.toThrow(/DelayOver/);
+      }
+      await runIndexer(own.env.apiUrl);
+
+      for (const r of [early, late]) {
+        const alarm = await alarmOf(r.round);
+        expect(alarm, JSON.stringify(await operatorAlerts(own.env.apiUrl))).toBeDefined();
+        expect(alarm!.resolvedAt).toBeNull();
+        expect(alarm!.message).toContain(r.root);
+        expect(alarm!.message).toContain(coin.coin);
+        // No call it names can work any more: it says so, and what remains.
+        expect(alarm!.message).not.toContain("cancelRoot");
+        expect(alarm!.message).toContain("can no longer be cancelled");
+        expect(alarm!.message).toContain("revoke it in StokerKeys");
+        expect(alarm!.message).toContain(`1 raw units of ${NATIVE} it reserved are out of the coin's pot for good`);
+      }
+    });
+  }, 600_000);
 });

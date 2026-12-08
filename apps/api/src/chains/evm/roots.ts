@@ -3,8 +3,10 @@
 // at the round's own snapshot) and given a verdict, and a root the index does not reproduce raises the
 // `round_root_mismatch` alarm, which names the root, the coin and the one action that stops it: the Guard's
 // `cancelRoot`, from the Admin's hardware wallet, inside the Round Delay. Without it the Guard's day protects nothing.
+// Once the delay is over by the chain's clock that call reverts (`DelayOver`), so the alarm then says the root can no
+// longer be cancelled and what remains, and names no cancel (#312).
 // Every `Claimed` is a payment to a holder, recorded on the Ledger with its chain and transaction, whoever sent it.
-import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, notInArray, sql } from "drizzle-orm";
 import { parseEventLogs, type Address, type Log, type PublicClient, type TransactionReceipt } from "viem";
 import { distributorAbi, NATIVE } from "@launchpad/evm";
 import { evmPostedRoots, evmQuoteAssets, evmRoundClaims, evmRounds, launches, ledgerEntries, operatorAlerts, rewardRules, type Db } from "@launchpad/db";
@@ -93,22 +95,41 @@ async function decimalsOf(db: Db, c: EvmChainConfig, asset: string, coin: string
 /**
  * Recomputes every posted root not yet checked and gives it its verdict; a mismatch not cancelled raises the alarm.
  * A root matches only when it is a round this API computed, under the same number, coin, asset and total, and the index
- * at that round's snapshot gives the same root again.
+ * at that round's snapshot gives the same root again. `chainNow` is the chain's clock (the head block's time), which
+ * the Distributor's Round Delay is counted in: a fork's or a testnet's can stand apart from the wall's.
+ *
+ * An alarm raised inside a root's Round Delay that is still open once the delay is over says what remains instead of
+ * a cancel that can no longer work. Its message changes in place and it is not sent again: the alert said when the root
+ * would pay, and a second page at that moment could not change anything.
  */
-export async function verifyRoots(db: Db, c: EvmChainConfig) {
-  const unchecked = await db.select().from(evmPostedRoots).where(and(eq(evmPostedRoots.chain, c.chain), eq(evmPostedRoots.distributor, c.distributor), isNull(evmPostedRoots.verdict)));
+export async function verifyRoots(db: Db, c: EvmChainConfig, chainNow: Date) {
+  const ours = and(eq(evmPostedRoots.chain, c.chain), eq(evmPostedRoots.distributor, c.distributor));
+  const unchecked = await db.select().from(evmPostedRoots).where(and(ours, isNull(evmPostedRoots.verdict)));
   for (const p of unchecked) {
     const reason = await recompute(db, c, p);
     await db
       .update(evmPostedRoots)
       .set({ verdict: reason ? "mismatch" : "matches", reason, checkedAt: sql`now()` })
-      .where(and(eq(evmPostedRoots.chain, c.chain), eq(evmPostedRoots.distributor, c.distributor), eq(evmPostedRoots.round, p.round)));
-    if (reason && !p.cancelledAt) await raiseAlarm(db, c, p, reason);
+      .where(and(ours, eq(evmPostedRoots.round, p.round)));
+    if (reason && !p.cancelledAt) await raiseAlarm(db, c, { ...p, reason }, chainNow);
+  }
+  const lapsed = await db
+    .select({ posted: evmPostedRoots, message: operatorAlerts.message })
+    .from(evmPostedRoots)
+    .innerJoin(operatorAlerts, and(eq(operatorAlerts.kind, "round_root_mismatch"), eq(operatorAlerts.subject, sql`${c.chain} || ':' || ${evmPostedRoots.round}::text`), isNull(operatorAlerts.resolvedAt)))
+    .where(and(ours, eq(evmPostedRoots.verdict, "mismatch"), isNull(evmPostedRoots.cancelledAt), lte(evmPostedRoots.payableAt, chainNow)));
+  for (const { posted, message } of lapsed) {
+    const now = alarmMessage(c, posted, chainNow);
+    if (now === message) continue;
+    await db
+      .update(operatorAlerts)
+      .set({ message: now })
+      .where(and(eq(operatorAlerts.kind, "round_root_mismatch"), eq(operatorAlerts.subject, `${c.chain}:${posted.round}`), isNull(operatorAlerts.resolvedAt)));
   }
 }
 
 /** Why the index does not reproduce a posted root, or null when it does. */
-async function recompute(db: Db, c: EvmChainConfig, p: typeof evmPostedRoots.$inferSelect): Promise<string | null> {
+async function recompute(db: Db, c: EvmChainConfig, p: PostedRoot): Promise<string | null> {
   const [ours] = await db.select().from(evmRounds).where(roundOf(c, p.round)).orderBy(desc(evmRounds.createdAt)).limit(1);
   if (!ours) return "the Reward Engine never computed a round under this number";
   const differs = [
@@ -133,11 +154,34 @@ async function recompute(db: Db, c: EvmChainConfig, p: typeof evmPostedRoots.$in
   return null;
 }
 
-async function raiseAlarm(db: Db, c: EvmChainConfig, p: typeof evmPostedRoots.$inferSelect, reason: string) {
-  const message =
+type PostedRoot = typeof evmPostedRoots.$inferSelect;
+
+/**
+ * The `round_root_mismatch` alarm's one wording, for the alert webhook and the operator view alike. Inside the Round
+ * Delay it names the Guard's cancel; once the delay is over by the chain's clock (`chainNow`) the Distributor refuses
+ * that cancel with `DelayOver`, so it says the root can no longer be cancelled and what remains: the round key revoked
+ * if it is stolen, and what the root took out of the coin's pot, which nothing on the chain gives back.
+ */
+function alarmMessage(c: EvmChainConfig, p: PostedRoot, chainNow: Date) {
+  const what =
     `A Round Root on ${c.profile.name} does not match the API's index: round ${p.round} of coin ${p.coin}, root ${p.root}, paying ${p.total} raw units of ${p.asset} ` +
-    `(posted in ${p.transaction}; ${reason}). It pays from ${p.payableAt.toISOString()}. To stop it, the Guard calls cancelRoot(${p.round}) on the Distributor ${c.distributor} ` +
-    `from the Admin's hardware wallet before then; if the round key is stolen, revoke it in StokerKeys and cancel every false root with cancelRoots.`;
+    `(posted in ${p.transaction}; ${p.reason}).`;
+  if (p.payableAt.getTime() > chainNow.getTime()) {
+    return (
+      `${what} It pays from ${p.payableAt.toISOString()}. To stop it, the Guard calls cancelRoot(${p.round}) on the Distributor ${c.distributor} ` +
+      `from the Admin's hardware wallet before then; if the round key is stolen, revoke it in StokerKeys and cancel every false root with cancelRoots.`
+    );
+  }
+  return (
+    `${what} Its Round Delay ended at ${p.payableAt.toISOString()}, so it can no longer be cancelled: anyone holding its proofs can claim from it on the Distributor ${c.distributor}, ` +
+    `though the Keeper pushes none of its claims. What remains: if the round key is stolen, revoke it in StokerKeys from the Admin's hardware wallet now, and answer the alarm ` +
+    `of every other false root while it is still inside its Round Delay; and the ${p.total} raw units of ${p.asset} it reserved are out of the coin's pot for good, so the ` +
+    `coin's holders are owed whatever its tree does not pay them, which nothing on the chain gives back.`
+  );
+}
+
+async function raiseAlarm(db: Db, c: EvmChainConfig, p: PostedRoot, chainNow: Date) {
+  const message = alarmMessage(c, p, chainNow);
   await db
     .insert(operatorAlerts)
     .values({ kind: "round_root_mismatch", subject: `${c.chain}:${p.round}`, message })

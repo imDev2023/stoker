@@ -462,7 +462,7 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   run.secondsBehind = indexed >= target ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
   await syncBehind(db, c, run.secondsBehind);
   // Every Round Root the run met is recomputed from the index it has just written (#255, ADR 0029).
-  await verifyRoots(db, c);
+  await verifyRoots(db, c, s.head.time);
   if (!run.rateLimited) await refreshMultipliers(db, c, s.client).catch((e: unknown) => (isRateLimited(e) ? void (run.rateLimited = true) : Promise.reject(e)));
   if (hadFailures || run.skipped.length > 0) await syncAlert(db, c);
   run.requests = s.requests.made;
