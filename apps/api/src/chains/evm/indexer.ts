@@ -1,5 +1,5 @@
 import {
-  ContractFunctionZeroDataError, createPublicClient, erc20Abi, http, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt,
+  ContractFunctionZeroDataError, createPublicClient, erc20Abi, http, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt, type Transport,
 } from "viem";
 import { and, count, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -69,9 +69,24 @@ export type EvmIndexRun = {
 /** A pool of ours as the Indexer carries it through a run: what a trade needs to be read, and the price it moved from. */
 type Pool = PoolInfo & { coinDecimals: number; quoteDecimals: number; price: number };
 
-/** A client for the chain's RPC; `onRequest` is told of every HTTP request it makes, retries included. */
-export const evmClient = (c: EvmChainConfig, onRequest?: () => void): PublicClient =>
-  createPublicClient({ transport: http(c.rpcUrl, { retryCount: 2, ...(onRequest ? { onFetchRequest: onRequest } : {}) }) });
+/** The transport to one of a chain's endpoints; `onRequest` is told of every HTTP request it makes, retries included. */
+const endpoint = (url: string, onRequest?: () => void) => http(url, { retryCount: 2, ...(onRequest ? { onFetchRequest: onRequest } : {}) });
+
+/**
+ * A client for the chain's RPC; `onRequest` is told of every HTTP request it makes, retries included. With a logs
+ * endpoint (#320) every `eth_getLogs` goes there, whoever asks (the Indexer, the outside look, any job), and every other
+ * call to `rpcUrl`; so the range a run reads and its halving are the logs endpoint's.
+ */
+export const evmClient = (c: EvmChainConfig, onRequest?: () => void): PublicClient => {
+  const main = endpoint(c.rpcUrl, onRequest);
+  if (!c.logsRpcUrl) return createPublicClient({ transport: main });
+  const logs = endpoint(c.logsRpcUrl, onRequest);
+  const split: Transport = (params) => {
+    const [m, l] = [main(params), logs(params)];
+    return { ...m, request: ((args, options) => (args.method === "eth_getLogs" ? l : m).request(args, options)) as typeof m.request };
+  };
+  return createPublicClient({ transport: split });
+};
 
 /** The first thing `test` finds in viem's chain of causes. */
 function find<T>(e: unknown, test: (x: unknown) => T | undefined | false): T | undefined {
@@ -203,11 +218,16 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
   const requests = { made: 0 };
   const client = evmClient(c, () => void requests.made++);
   const started = Date.now();
-  const [head, chainId] = await Promise.all([client.getBlock({ blockTag: "latest" }), client.getChainId()]);
+  const [head, chainId, logsChainId] = await Promise.all([
+    client.getBlock({ blockTag: "latest" }), client.getChainId(),
+    c.logsRpcUrl ? createPublicClient({ transport: endpoint(c.logsRpcUrl, () => void requests.made++) }).getChainId() : null,
+  ]);
   // A deployment of a testnet read through the chain's own RPC, or the other way round, would find none of its
-  // contracts' events and say nothing (#257): the RPC must answer for the deployment's network.
-  if (chainId !== c.profile.chainId) {
-    throw new Error(`${c.chain.toUpperCase()}_RPC_URL answers for chain ${chainId}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
+  // contracts' events and say nothing (#257): each endpoint must answer for the deployment's network, the logs one too (#320).
+  for (const [name, id] of [["RPC_URL", chainId], ["LOGS_RPC_URL", logsChainId]] as const) {
+    if (id !== null && id !== c.profile.chainId) {
+      throw new Error(`${c.chain.toUpperCase()}_${name} answers for chain ${id}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
+    }
   }
   const times = new Map<bigint, Date>([[head.number, new Date(Number(head.timestamp) * 1000)]]);
   const [cursor] = await db.select().from(chainCursors).where(and(eq(chainCursors.chain, c.chain), eq(chainCursors.factory, c.factory))).limit(1);
