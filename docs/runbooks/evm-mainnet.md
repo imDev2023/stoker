@@ -167,7 +167,7 @@ Each step is done in this order, and each is checked before the next; the checks
    It must answer for chain 4663: the Indexer refuses an RPC that answers for another chain (#257), and its first run says so in the `indexer` job's error.
    A secret and a plain var never share one name.
    The tier must take `eth_getLogs` over the deployment's `logBlockRange` (10 blocks on Alchemy's free tier, the default) at the chain's pace.
-   Or split the endpoints (#320): `ROBINHOOD_LOGS_RPC_URL`, when set, carries every `eth_getLogs` the API makes, and `ROBINHOOD_RPC_URL` every other call, so a keyed provider's tier for the point reads can sit beside a public endpoint that takes wide log reads; `logBlockRange` is then the logs endpoint's.
+   Or split the endpoints (#320): `ROBINHOOD_LOGS_RPC_URL`, when set, carries every `eth_getLogs` the API makes, and `ROBINHOOD_RPC_URL` every other call, so a keyed provider's tier for the point reads can sit beside a public endpoint that takes wide log reads; `logBlockRange` is then the logs endpoint's, and each run aims for the lower of the two endpoints' heads, so a logs endpoint behind holds the Indexer back rather than letting it pass blocks unread.
    The devnet rehearsal runs that way: Alchemy's testnet endpoint as the secret, the testnet's public RPC as the logs var.
    Check: the first `indexer` run succeeds, since it refuses either endpoint answering for another chain by its name.
 8. **`ALERT_WEBHOOK_URL` pages someone** (#255).
