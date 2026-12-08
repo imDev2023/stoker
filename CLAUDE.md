@@ -20,10 +20,10 @@ Renamed on 2026-11-18 (owner): this project is `stoker` on its folder (was `ston
 
 ### The frontier (2026-12-08)
 
-- **Running:** nothing is building. #320 landed (PR #326) and stays open for its two devnet checks, after the owner writes `ROBINHOOD_RPC_URL` as a secret (the `!` line in PR #326's body; until then the devnet API answers Solana alone). PR #330 (#327) is reviewed and lands on green CI.
+- **Running:** nothing is building. #320 landed (PR #326) and stays open for its two devnet checks, after the owner writes `ROBINHOOD_RPC_URL` as a secret (the `!` line in PR #326's body; until then the devnet API answers Solana alone).
 - **Next unit:** Stoker on EVM chains, built here and not in kiln (owner, 2026-11-22): the PRD is #231, grilled with the owner in #235 (ADRs 0024 to 0030).
   #241 to #249, #271 (`contracts/README.md` first), #251 to #256, #279, #257's testnet half and #311 to #315 landed; testnet 46630's record is in `packages/evm/deployments/`.
-  Open: #317, #320's checks, #327; #287 before a second chain.
+  Open: #317, #320's checks; #287 before a second chain.
   Go-live: `docs/runbooks/evm-mainnet.md` section 8, the owner's; `EVM_DEPLOYMENTS` is on devnet alone.
   The evidence: `docs/evm/research/` and `spike/evm-robinhood-fork/README.md`.
 - **Solana:** the rewards roadmap is built through the Stoke Launch (#215) and the rehearsal's findings (#221 to #224) are fixed and on `main` (`docs/agents/history.md`).
