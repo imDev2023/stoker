@@ -14,7 +14,7 @@ import {
 } from "@launchpad/contract";
 import { NATIVE, ROBINHOOD_CHAIN, stokerCreatorLockAbi, stokerFactoryAbi, stokerHookAbi } from "@launchpad/evm";
 import { env, onStack } from "./client";
-import { balanceOf, clients, evm, evmWallet, launchCoin, runIndexer, swapExactIn, whyReverted, type EvmLaunch } from "./evm";
+import { balanceOf, clients, evm, evmWallet, launchCoin, runIndexer, swapExactIn, SWAP_GAS, whyReverted, type EvmLaunch } from "./evm";
 import { CRWD, listCrwd, send } from "./evm-launch-helpers";
 
 const hasEvm = inject("harness").evm !== null;
@@ -187,9 +187,14 @@ describe.skipIf(!hasEvm)("an EVM coin's page reads the chain (#256)", () => {
     await landed("addLiquidityETH", await wallet.writeContract({ address: router, abi: routerAbi, functionName: "addLiquidityETH", args: [l.coin, coins / 2n, 0n, 0n, opener.address, deadline], value: 10n ** 17n }));
     const buyer = await evmWallet();
     const before = await balanceOf(l.coin, buyer.address);
-    // It reverted once in three local runs of 2026-11-29 (the review of PR #307) and once in CI on PR #318, whose replay
-    // at the block before lost the reason: the reason is kept for the next.
-    const swap = await landed("swapExactETHForTokens", await clients().wallet(buyer.key).writeContract({ address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, l.coin], buyer.address, deadline], value: 10n ** 16n }));
+    // The swap takes a limit of its own, as every swap of the suite does, never viem's bare estimate (#327). A v2 pair
+    // writes its two price accumulators on its first change in a second later than its last, both from zero the first
+    // time: 45,324 gas that an estimate made in the second the pair was opened leaves out. On that estimate the swap
+    // ran out of gas inside the pair whenever a second began between the estimate and its block (CI on PR #318 and on
+    // `main`, one local run in three on 2026-11-29). Half as much again, a wallet's margin, covers it.
+    const swap = await landed("swapExactETHForTokens", await clients().wallet(buyer.key).writeContract({
+      address: router, abi: routerAbi, functionName: "swapExactETHForTokens", args: [0n, [weth, l.coin], buyer.address, deadline], value: 10n ** 16n, gas: SWAP_GAS,
+    }));
     const outside = (await balanceOf(l.coin, buyer.address)) - before;
     await runIndexer();
 
