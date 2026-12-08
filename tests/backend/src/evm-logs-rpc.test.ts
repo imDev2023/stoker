@@ -166,7 +166,8 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
       expect(run!.head).toBe(before + 30);
       expect(run!.logsBehind).toBe(30);
       expect(run!.secondsBehind).toBeGreaterThan(2);
-      expect((await open())?.message).toMatch(/logs endpoint/);
+      // It read all the logs endpoint had, so that endpoint is named as the cause.
+      expect((await open())?.message).toMatch(/past the \d+ it may be: its logs endpoint \(ROBINHOOD_LOGS_RPC_URL\) is 30 blocks behind/);
     } finally {
       logs.behaviour.lagBlocks = 0;
       logs.behaviour.headLagBlocks = 0;
@@ -175,6 +176,33 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
     expect(status).toBe("succeeded");
     expect(run!.secondsBehind).toBeLessThanOrEqual(2);
     expect(run!.logsBehind).toBeUndefined();
+    expect(await open()).toBeUndefined();
+  });
+
+  test("a logs endpoint a block or two behind is not named as the cause when a rate limit is what holds the run back", async () => {
+    const open = async () => (await operatorAlerts()).find((a) => a.kind === "indexer_behind" && a.subject === "robinhood" && a.resolvedAt === null);
+    await caughtUp(alerted.url);
+    expect(await open()).toBeUndefined();
+    // The ordinary state between two providers: the logs one a couple of blocks behind; and it refuses every log.
+    logs.behaviour.lagBlocks = 2;
+    logs.behaviour.headLagBlocks = 2;
+    const limit = logs.fail({ method: "eth_getLogs", fault: { http: 429 } });
+    try {
+      await new Promise((r) => setTimeout(r, 3_500));
+      const { status, run, text } = await indexerRun(alerted.url, 30);
+      expect(status).toBe("succeeded");
+      expect(text).toContain('"rateLimited":true');
+      expect(run!.logsBehind).toBe(2);
+      expect(run!.secondsBehind).toBeGreaterThan(2);
+      const message = (await open())?.message ?? "";
+      expect(message).toMatch(/a rate limit that lasts/);
+      expect(message).not.toMatch(/past the \d+ it may be: its logs endpoint/);
+    } finally {
+      limit.stop();
+      logs.behaviour.lagBlocks = 0;
+      logs.behaviour.headLagBlocks = 0;
+    }
+    await caughtUp(alerted.url);
     expect(await open()).toBeUndefined();
   });
 

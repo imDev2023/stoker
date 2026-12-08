@@ -479,7 +479,9 @@ export async function indexEvmChain(db: Db, c: EvmChainConfig): Promise<EvmIndex
   const aimTime = indexed >= aim ? null : await s.timeOf(BigInt(aim)).catch(() => s.head.time);
   const fromTime = indexedTime ?? (indexed >= aim ? null : await s.timeOf(BigInt(c.fromBlock)).catch(() => null));
   run.secondsBehind = indexed >= aim ? 0 : fromTime && aimTime ? Math.max(0, (aimTime.getTime() - fromTime.getTime()) / 1000) : null;
-  await syncBehind(db, c, run.secondsBehind, run.logsBehind);
+  // The logs endpoint is the cause only when the run read all it had and is still behind; a block or two of lag between
+  // two providers is their ordinary state, and is then only a fact beside the other causes.
+  await syncBehind(db, c, run.secondsBehind, run.logsBehind, run.logsBehind !== undefined && indexed >= target);
   // Every Round Root the run met is recomputed from the index it has just written (#255, ADR 0029).
   await verifyRoots(db, c, s.head.time);
   if (!run.rateLimited) await refreshMultipliers(db, c, s.client).catch((e: unknown) => (isRateLimited(e) ? void (run.rateLimited = true) : Promise.reject(e)));
@@ -582,16 +584,17 @@ const BEHIND_ALERT_SECONDS = 600;
  * too small for the chain's pace, a gap left by runs that did not happen, a logs endpoint behind the chain (#320). A run
  * with no block written yet says nothing.
  */
-async function syncBehind(db: Db, c: EvmChainConfig, secondsBehind: number | null, logsBehind?: number) {
+async function syncBehind(db: Db, c: EvmChainConfig, secondsBehind: number | null, logsBehind?: number, logsAreTheCause = false) {
   if (secondsBehind === null) return;
   const limit = c.behindAlertSeconds ?? BEHIND_ALERT_SECONDS;
   const alert = and(eq(operatorAlerts.kind, "indexer_behind"), eq(operatorAlerts.subject, c.chain));
   if (secondsBehind <= limit) return void (await db.update(operatorAlerts).set({ resolvedAt: sql`now()` }).where(and(alert, isNull(operatorAlerts.resolvedAt))));
   const message =
     `${c.profile.name}'s Indexer ended its run ${Math.round(secondsBehind)} seconds behind the chain's head, past the ${limit} it may be: ` +
-    (logsBehind
-      ? `its logs endpoint (${c.chain.toUpperCase()}_LOGS_RPC_URL) is ${logsBehind} blocks behind the chain's head. `
-      : `a rate limit that lasts, a budget too small for the chain's pace, runs that stopped or a logs endpoint behind the chain. `) +
+    (logsAreTheCause
+      ? `its logs endpoint (${c.chain.toUpperCase()}_LOGS_RPC_URL) is ${logsBehind} blocks behind the chain's head, and the run read all it had. `
+      : `a rate limit that lasts, a budget too small for the chain's pace, runs that stopped or a logs endpoint behind the chain` +
+        (logsBehind ? ` (the logs endpoint was ${logsBehind} blocks behind on this run). ` : `. `)) +
     `GET /v1/chains shows how far behind it is.`;
   await db
     .insert(operatorAlerts)
