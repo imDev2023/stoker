@@ -27,7 +27,7 @@ Renamed on 2026-11-18 (owner): this project is `stoker` on its folder (was `ston
   Go-live: `docs/runbooks/evm-mainnet.md` section 8, the owner's; `EVM_DEPLOYMENTS` is on devnet alone.
   The evidence: `docs/evm/research/` and `spike/evm-robinhood-fork/README.md`.
 - **Solana:** the rewards roadmap is built through the Stoke Launch (#215) and the rehearsal's findings (#221 to #224) are fixed and on `main` (`docs/agents/history.md`).
-- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from 6c00eab (#326, 2026-12-08), the web from d22784a (#329: Assets opens on a chart, #325), testnet 46630 behind `?chains=preview`; the database through `0039`; Solana's RPC refuses it (#289).
+- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from 6c00eab (#326, 2026-12-08), the web from d22784a (#329, #325), testnet 46630 behind `?chains=preview`; the database through `0039`; Solana's RPC refuses it (#289).
   After every merge the rehearsal is redeployed from `main`, the database first when `packages/db` changed, and the record goes on the issue; the line is in #193's last comment.
 - **Mainnet:** `stoker-api` is live on `api.stoker.markets` on its build from before these merges; its database is through `0020` and takes `0021` to `0039` at go-live, the API before the web.
   Go-live is #23: the checklist is `docs/runbooks/mainnet.md` section 12, and #23's latest comment says which item is open.
