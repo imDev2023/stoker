@@ -20,19 +20,19 @@ Renamed on 2026-11-18 (owner): this project is `stoker` on its folder (was `ston
 
 ### The frontier (2026-12-08)
 
-- **Running:** lanes `evm-logs-rpc` (#320, PR #326, a second review finding being built; the owner's `!` line for after its deploy is in the PR), `assets-chart` (#325: Assets opens on a chart, the owner's ask of the live site, built here and not in kiln) and `v2-swap-gas-flake` (#327); the main session reviews each PR.
+- **Running:** nothing is building. #320 landed (PR #326) and stays open for its two devnet checks, after the owner writes `ROBINHOOD_RPC_URL` as a secret (the `!` line in PR #326's body; until then the devnet API answers Solana alone). PR #330 (#327) is reviewed and lands on green CI.
 - **Next unit:** Stoker on EVM chains, built here and not in kiln (owner, 2026-11-22): the PRD is #231, grilled with the owner in #235 (ADRs 0024 to 0030).
   #241 to #249, #271 (`contracts/README.md` first), #251 to #256, #279, #257's testnet half and #311 to #315 landed; testnet 46630's record is in `packages/evm/deployments/`.
-  Open: #317, #327; #287 before a second chain.
+  Open: #317, #320's checks, #327; #287 before a second chain.
   Go-live: `docs/runbooks/evm-mainnet.md` section 8, the owner's; `EVM_DEPLOYMENTS` is on devnet alone.
   The evidence: `docs/evm/research/` and `spike/evm-robinhood-fork/README.md`.
 - **Solana:** the rewards roadmap is built through the Stoke Launch (#215) and the rehearsal's findings (#221 to #224) are fixed and on `main` (`docs/agents/history.md`).
-- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from 74c5c97 (#323, 2026-12-08), the web from 0a171d2, testnet 46630 behind `?chains=preview`; the database through `0039`; its RPCs refuse it (#289, #320).
+- **Devnet rehearsal** (`devnet.stoker.markets`, `api-devnet.stoker.markets`, and the apex with a devnet notice): the API from 6c00eab (#326, 2026-12-08), the web from d22784a (#329: Assets opens on a chart, #325), testnet 46630 behind `?chains=preview`; the database through `0039`; Solana's RPC refuses it (#289).
   After every merge the rehearsal is redeployed from `main`, the database first when `packages/db` changed, and the record goes on the issue; the line is in #193's last comment.
 - **Mainnet:** `stoker-api` is live on `api.stoker.markets` on its build from before these merges; its database is through `0020` and takes `0021` to `0039` at go-live, the API before the web.
   Go-live is #23: the checklist is `docs/runbooks/mainnet.md` section 12, and #23's latest comment says which item is open.
 - **The owner still owes:** the name Stoke Launch, theirs to overrule; the calls each lane left to overrule on #183, #184, #186, #211, #214, #215 and #221 to #224 (each issue's last comments, and the bodies of PRs #213, #217, #219, #225, #226, #228 and #229); on #23, item 9 (Always Use HTTPS), step 5b's backup disk, Helius Developer, then items 8, 10 and 12 at go-live; a Budget Table version with a share for `rebates` before the rebates pay anything (runbook section 17); the Reward Rounds' version 2 before the first Reward Launch (runbook section 6), and with it or after it the first Holding Weights (section 18); answers on #159; closing #128 and #129; three calls each on #193, #198 and #199 that are theirs to overrule (`docs/agents/settled.md`); and on #201, Supabase's advisor read again on both projects now that devnet has `0030` (mainnet's tables by the block on the issue, or at go-live).
-  On EVM: #250 (the question to Robinhood), a hardware wallet address for the Admin (#251), the agent's calls in #231's Further Notes, the calls in PRs #260 to #278, the RPC tier for the EVM Indexer (#279), the round key and an alert route that pages (#255), and pushing the knowledge bases' local commits.
+  On EVM: #250 (the question to Robinhood), a hardware wallet address for the Admin (#251), the agent's calls in #231's Further Notes, the calls in PRs #260 to #278, the RPC tier for the EVM Indexer (#279), the round key and an alert route that pages (#255), the calls in PR #329, and pushing the knowledge bases' local commits.
 - **Open PRs on 2026-12-08:** #168 (`sign-in`) and #132 (`design-research`: merge its `docs/design/research/` or close it).
   Check `gh pr list` before starting work, since cloud sessions also push here, and push every working branch.
 
