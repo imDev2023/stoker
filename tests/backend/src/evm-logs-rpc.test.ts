@@ -4,7 +4,7 @@
 // Two stand-ins in front of the stack's fork (`startRpcStandIn`) count what each endpoint is asked. Every test needs the
 // fork and skips by name without it.
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, test } from "vitest";
-import { ChainList } from "@launchpad/contract";
+import { ChainList, TradeList } from "@launchpad/contract";
 import { ROBINHOOD_CHAIN } from "@launchpad/evm";
 import { freePort, startApi, startRpcStandIn, type RpcStandIn } from "@launchpad/stack";
 import { env } from "./client";
@@ -79,7 +79,7 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
     logs.reset();
   });
 
-  test("with a logs endpoint set, every eth_getLogs goes to it, and nothing else does but its chain-id check", async () => {
+  test("with a logs endpoint set, every eth_getLogs goes to it, and nothing else does but its chain id and head checks", async () => {
     await caughtUp(split.url);
     const l = await launchCoin(await evmWallet(), { firstBuy: 10n ** 15n });
     await swapExactIn(await evmWallet(), l, "buy", 10n ** 15n);
@@ -94,7 +94,8 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
     await get(split.url, "/v1/chains/robinhood/launch-options");
 
     expect(logs.calls.eth_getLogs).toBeGreaterThan(0);
-    expect(Object.keys(logs.calls).sort()).toEqual(["eth_chainId", "eth_getLogs"]);
+    // Besides the logs, only what each run asks to check it: its chain id and its head.
+    expect(Object.keys(logs.calls).sort()).toEqual(["eth_blockNumber", "eth_chainId", "eth_getLogs"]);
     expect(main.calls.eth_getLogs).toBeUndefined();
     // The launch's receipt, its coin's name and ticker, the heads: all through the main endpoint.
     expect(main.calls.eth_getBlockByNumber).toBeGreaterThan(0);
@@ -124,6 +125,26 @@ describe.skipIf(!hasEvm)("EVM chain: logs through an endpoint of their own", () 
     expect(main.logRanges).toEqual([]);
     logs.behaviour.maxLogRange = null;
     await caughtUp(narrow.url);
+  });
+
+  test("a logs endpoint behind the main one never lets the Indexer pass a block whose logs it did not see", async () => {
+    await caughtUp(split.url);
+    const l = await launchCoin(await evmWallet());
+    await caughtUp(split.url);
+    // A trade at block B; the logs provider is 80 blocks behind when the next run sees the head at B + 60.
+    const { receipt } = await swapExactIn(await evmWallet(), l, "buy", 10n ** 15n);
+    logs.behaviour.lagBlocks = 80;
+    logs.behaviour.headLagBlocks = 80;
+    try {
+      const { status, error } = await indexerRun(split.url, 60);
+      expect(status, error ?? "").toBe("succeeded");
+    } finally {
+      logs.behaviour.lagBlocks = 0;
+      logs.behaviour.headLagBlocks = 0;
+    }
+    await caughtUp(split.url);
+    const trades = TradeList.parse(await get(split.url, `/v1/launches/${l.coin}/trades`)).trades;
+    expect(trades.map((t) => t.signature)).toContain(receipt.transactionHash);
   });
 
   test("a logs endpoint that answers for another chain is refused by name", async () => {

@@ -30,6 +30,11 @@ export type RpcBehaviour = {
    * reaching past that point is answered with what the node has, and no error.
    */
   lagBlocks: number;
+  /**
+   * How many blocks behind the fork's head this provider's `eth_blockNumber` answers: a whole provider that is behind
+   * says so in its head too (#320), where `lagBlocks` alone is a node behind a load balancer whose head comes from another.
+   */
+  headLagBlocks: number;
   /** A wait before every answer, in milliseconds: a provider's latency. */
   delayMs: number;
   rules: RpcRule[];
@@ -62,7 +67,7 @@ const RATE_LIMIT_MESSAGE =
  * answers the behaviour and the records, and `POST /stand-in/reset` empties both.
  */
 export async function startRpcStandIn(upstream: string, port: number): Promise<RpcStandIn> {
-  const fresh = (): RpcBehaviour => ({ maxLogRange: null, lagBlocks: 0, delayMs: 0, rules: [] });
+  const fresh = (): RpcBehaviour => ({ maxLogRange: null, lagBlocks: 0, headLagBlocks: 0, delayMs: 0, rules: [] });
   const behaviour = fresh();
   const logRanges: number[] = [];
   const logReads: { width: number; addresses: string[] }[] = [];
@@ -98,6 +103,9 @@ export async function startRpcStandIn(upstream: string, port: number): Promise<R
       if ("rpc" in rule.fault) return { body: error(call.id, rule.fault.rpc.code, rule.fault.rpc.message, rule.fault.rpc.data) };
       const message = rule.fault.message ?? (rule.fault.http === 429 ? RATE_LIMIT_MESSAGE : "upstream unavailable");
       return { http: rule.fault.http, body: error(call.id, rule.fault.http === 429 ? 429 : -32000, message) };
+    }
+    if (call.method === "eth_blockNumber" && behaviour.headLagBlocks > 0) {
+      return { body: { jsonrpc: "2.0", id: call.id, result: `0x${((await head()) - BigInt(behaviour.headLagBlocks)).toString(16)}` } };
     }
     if (call.method !== "eth_getLogs" || first.fromBlock === undefined || first.toBlock === undefined) return null;
     const [from, to] = [BigInt(first.fromBlock), BigInt(first.toBlock)];

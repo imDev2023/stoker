@@ -218,9 +218,9 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
   const requests = { made: 0 };
   const client = evmClient(c, () => void requests.made++);
   const started = Date.now();
-  const [head, chainId, logsChainId] = await Promise.all([
-    client.getBlock({ blockTag: "latest" }), client.getChainId(),
-    c.logsRpcUrl ? createPublicClient({ transport: endpoint(c.logsRpcUrl, () => void requests.made++) }).getChainId() : null,
+  const logsClient = c.logsRpcUrl ? createPublicClient({ transport: endpoint(c.logsRpcUrl, () => void requests.made++) }) : null;
+  const [latest, chainId, logsChainId, logsHead] = await Promise.all([
+    client.getBlock({ blockTag: "latest" }), client.getChainId(), logsClient?.getChainId() ?? null, logsClient?.getBlockNumber({ cacheTime: 0 }) ?? null,
   ]);
   // A deployment of a testnet read through the chain's own RPC, or the other way round, would find none of its
   // contracts' events and say nothing (#257): each endpoint must answer for the deployment's network, the logs one too (#320).
@@ -229,6 +229,10 @@ async function session(db: Db, c: EvmChainConfig): Promise<Session & { head: { n
       throw new Error(`${c.chain.toUpperCase()}_${name} answers for chain ${id}, but the deployment is on ${c.profile.name} (${c.profile.chainId})`);
     }
   }
+  // A node behind answers a log read past its own head with what it has and no error, which a run inside one
+  // provider's load balancer covers by reading its last blocks again; between two providers the logs one may be far
+  // behind (#320), so a run aims for the lower of the two heads, and an endpoint that stalls shows as the run behind.
+  const head = logsHead !== null && logsHead < latest.number ? await client.getBlock({ blockNumber: logsHead }) : latest;
   const times = new Map<bigint, Date>([[head.number, new Date(Number(head.timestamp) * 1000)]]);
   const [cursor] = await db.select().from(chainCursors).where(and(eq(chainCursors.chain, c.chain), eq(chainCursors.factory, c.factory))).limit(1);
   // The deployment's setting is the ceiling, and what was remembered under another setting is forgotten.
