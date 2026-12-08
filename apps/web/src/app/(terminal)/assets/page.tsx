@@ -1,37 +1,36 @@
-import type { Metadata } from "next";
-import { pageMeta } from "@/lib/meta";
-import { listEvmQuoteAssets, listLaunchQuotes, listQuotes } from "@/lib/api";
-import { assetsQueryFrom } from "@/lib/assets";
-import { visitorChains } from "@/lib/visitorChains";
-import { evmChainsOf } from "@/lib/chains";
-import { AssetDirectory } from "@/components/AssetDirectory";
-import { EvmAssetList } from "@/components/EvmAssetList";
-
-export const metadata: Metadata = pageMeta({
-  path: "/assets",
-  title: "Assets",
-  description: "Every asset a coin on Stoker can be priced in, grouped by what it is: stocks, stablecoins, wrapped coins, DeFi tokens, memes and more.",
-});
+import { redirect } from "next/navigation";
+import { getQuoteAsset, listQuotes } from "@/lib/api";
+import { ASSETS_DIRECTORY, DEFAULT_ASSET, DIRECTORY_PARAMS } from "@/lib/assets";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 /**
- * The assets page (ADR 0010): the whole Quote Registry, grouped, searched and filtered, with how many coins each asset
- * has; then, for each EVM chain the visitor is shown (#256), that chain's listed Quote Assets. A chain whose list can't
- * be read just now is left out, never the page.
+ * The asset the section opens on: the default while the registry quotes it, else the registry's first, else none.
+ * When the API does not answer, the default all the same: the header's Assets link then leads to the asset's page,
+ * which is the page that can say what is wrong, and never to an error of this redirect's own.
+ */
+async function openingAsset(): Promise<string | null> {
+  try {
+    if (await getQuoteAsset(DEFAULT_ASSET)) return DEFAULT_ASSET;
+    return (await listQuotes()).quotes[0]?.mint ?? null;
+  } catch {
+    return DEFAULT_ASSET;
+  }
+}
+
+/**
+ * Assets opens on a chart (#325, owner 2026-12-08): `/assets` is no page of its own but the way to the default asset's
+ * page, so every asset has one address and one layout. A link that carries one of the directory's own queries (a kind,
+ * a search, a page) was a link to the directory and goes on to it, at its new path; anything else in the query (the
+ * preview chains' switch, a theme) rides along. Only when the registry answers and quotes nothing (before its first
+ * refresh) is there no asset to open, and the directory says so in its own words.
  */
 export default async function AssetsPage({ searchParams }: Props) {
-  const chains = await visitorChains();
-  const [query, { quotes }, { quotes: inUse }, evmLists] = await Promise.all([
-    searchParams.then(assetsQueryFrom),
-    listQuotes(),
-    listLaunchQuotes(chains),
-    Promise.all(evmChainsOf(chains).map((chain) => listEvmQuoteAssets(chain).catch(() => null))),
-  ]);
-  return (
-    <>
-      <AssetDirectory quotes={quotes} inUse={inUse} initialQuery={query} />
-      {evmLists.map((list) => list && <EvmAssetList key={list.chain} list={list} inUse={inUse} />)}
-    </>
-  );
+  const params = await searchParams;
+  const carried = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) for (const v of [value].flat()) if (v !== undefined) carried.append(key, v);
+  const query = carried.size > 0 ? `?${carried}` : "";
+  if (DIRECTORY_PARAMS.some((key) => params[key] !== undefined)) redirect(`${ASSETS_DIRECTORY}${query}`);
+  const mint = await openingAsset();
+  redirect(mint ? `/assets/${mint}${query}` : `${ASSETS_DIRECTORY}${query}`);
 }
