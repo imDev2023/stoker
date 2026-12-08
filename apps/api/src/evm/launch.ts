@@ -9,7 +9,7 @@ import {
   LAUNCH_IMAGE_MAX_BYTES, LAUNCH_IMAGE_TYPES, PrepareEvmLaunchFields, REWARD_TAX_RATES, type EvmFirstBuy, type EvmLaunchCost, type EvmLaunchTerms, type EvmTransaction,
   type EvmTypedData, type PreparedEvmLaunch,
 } from "@launchpad/contract";
-import { checksum, feeOnGross, FIRST_BUY_GAS, NATIVE, quoteFirstBuy, seedPosition, stokerFactoryAbi, stokerHookAbi, type FirstBuyQuote } from "@launchpad/evm";
+import { checksum, feeOnGross, firstBuyGas, NATIVE, quoteFirstBuy, seedPosition, stokerFactoryAbi, stokerHookAbi, type FirstBuyQuote } from "@launchpad/evm";
 import { launchMetadata } from "@launchpad/db";
 import { checkCopies, firstCopy } from "../copies/check";
 import { imageHash } from "../copies/imageHash";
@@ -150,14 +150,14 @@ const costOf = (gas: bigint, gasPrice: bigint, value: bigint): EvmLaunchCost => 
 
 /**
  * The gas a launch is estimated to use before its First Buy can be tried (no allowance yet, or only a form's choices):
- * `eth_estimateGas` of the launch without its First Buy, and a measured allowance for the First Buy's swap when there
- * is one.
+ * `eth_estimateGas` of the launch without its First Buy, and the measured allowance for its Quote Asset's First Buy
+ * when there is one (`FIRST_BUY_GAS`), which covers a permit and the coldest state the First Buy's storage can be in.
  */
 async function estimateWithoutFirstBuy(x: EvmContext, from: Address, params: LaunchParams, hasFirstBuy: boolean) {
   const gas = await x.client
     .estimateContractGas({ address: x.config.factory, abi: stokerFactoryAbi, functionName: "launch", args: [{ ...params, firstBuy: 0n }], account: from })
     .catch((e: unknown) => refuseRevert(e, x.config.profile.name));
-  return gas + (hasFirstBuy ? FIRST_BUY_GAS : 0n);
+  return gas + (hasFirstBuy ? firstBuyGas(params.quote) : 0n);
 }
 
 /**
