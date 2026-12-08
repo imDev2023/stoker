@@ -2,7 +2,7 @@
 // each Quote Asset has a page of its own where what is known about it sits under "Further information" and a launch
 // button opens the form on it; and the directory, every asset grouped by kind, is one step back at /assets/all.
 import { PlatformInfo } from "@launchpad/contract";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { expect, expectHydrated, fundedKeypair, launchViaApi, QUOTES, sol, test } from "./fixtures";
 import { expectChosen } from "./launchPage";
 
@@ -15,6 +15,19 @@ const picker = (page: Page) => page.getByRole("combobox", { name: "Find an asset
 const options = (page: Page) => page.getByRole("listbox", { name: "Assets" }).getByRole("option");
 /** The row the box names as the one Enter opens. */
 const marked = (page: Page) => page.getByRole("listbox", { name: "Assets" }).getByRole("option", { selected: true });
+
+/**
+ * Every request for an asset's page from here on. The picker asks for the page the moment it opens one, so an empty
+ * list after later steps have settled proves nothing was opened, where the page's address alone, read at once, would
+ * still be the old one either way.
+ */
+function assetPagesAsked(page: Page) {
+  const asked: string[] = [];
+  page.on("request", (request: Request) => {
+    if (/^\/assets\/[^/]+$/.test(new URL(request.url()).pathname)) asked.push(request.url());
+  });
+  return asked;
+}
 
 /** Where an element sits in the window, once it is there. */
 async function boxOf(locator: Locator) {
@@ -105,12 +118,19 @@ test("the picker finds an asset by its ticker, its name or its address and Enter
   await expect(noMarket).toContainText("No market chart for BULLWHALE");
   await expectChartFirst(page, "BULLWHALE", noMarket);
 
-  // Nothing matches: the list says so and still offers the directory.
+  // Nothing matches: the list says so and still offers the directory, and Enter opens nothing. A second search typed
+  // after it finds its match with the list still open on this page, and no asset's page was asked for meanwhile.
   await picker(page).fill("zzz");
   await expect(options(page)).toHaveCount(0);
   await expect(page.getByText("No asset matches \u201czzz\u201d.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Browse all 6 assets" })).toBeVisible();
+  const asked = assetPagesAsked(page);
   await page.keyboard.press("Enter");
+  await picker(page).fill("jt");
+  await expect(marked(page)).toContainText("JTO");
+  await expect(page.getByRole("heading", { level: 1, name: "BULLWHALE" })).toBeVisible();
   await expect(page).toHaveURL(`/assets/${BULLWHALE}`);
+  expect(asked, "asset pages asked for after Enter on no match").toEqual([]);
 });
 
 test("the picker works from the keyboard: the arrows move through every asset under the directory's headings, Escape closes it", async ({ page }) => {
@@ -120,6 +140,8 @@ test("the picker works from the keyboard: the arrows move through every asset un
   for (let i = 0; i < 20 && !(await picker(page).evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(picker(page)).toBeFocused();
   await expect(picker(page)).toHaveAttribute("aria-expanded", "false");
+  // Closed, the box names no list, since none is in the document; open, it names the one that is.
+  await expect(picker(page)).not.toHaveAttribute("aria-controls");
   // The focus shows: the site's ring around the box, once its short transition has begun.
   await expect.poll(() => picker(page).evaluate((el) => getComputedStyle(el.closest("label")!).boxShadow)).not.toBe("none");
 
@@ -127,6 +149,7 @@ test("the picker works from the keyboard: the arrows move through every asset un
   await page.keyboard.press("ArrowDown");
   const list = page.getByRole("listbox", { name: "Assets" });
   await expect(list.getByRole("group")).toHaveCount(6);
+  await expect(picker(page)).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);
   for (const [i, heading] of ["Solana 1", "Currencies 1", "Stocks 1", "DeFi 1", "Memes 1", "Community 1"].entries()) await expect(list.getByRole("group").nth(i)).toContainText(heading);
   await expect(options(page)).toHaveCount(6);
   await expect(marked(page)).toContainText("SOL");
@@ -156,8 +179,17 @@ test("the picker works from the keyboard: the arrows move through every asset un
   await expect(marked(page)).toContainText("JTO");
   await page.keyboard.press("Escape");
   await expect(picker(page)).toHaveValue("jt");
+  // Enter on a closed list opens nothing: an arrow after it opens the list on its match, still on this page, and no
+  // asset's page was asked for meanwhile.
+  const asked = assetPagesAsked(page);
   await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(marked(page)).toContainText("JTO");
+  await expect(page.getByRole("heading", { level: 1, name: "NVDAx" })).toBeVisible();
   await expect(page).toHaveURL(`/assets/${NVDAX}`);
+  expect(asked, "asset pages asked for after Enter on a closed list").toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox", { name: "Assets" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(picker(page)).toHaveValue("");
 

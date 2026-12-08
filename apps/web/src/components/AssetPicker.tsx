@@ -30,8 +30,9 @@ function distinctName(asset: PickerAsset) {
  * link, so it opens in a new tab like any other. The directory is one step back: "Browse all assets" beside the box,
  * and again at the list's foot with how many there are. The assets' layout holds it, so it stays mounted from one
  * asset's page to the next: the box keeps the focus after Enter, and the asset on view is read from the address.
+ * `assets` is null when the list could not be read: the box and the way to the directory stay, and the list says so.
  */
-export function AssetPicker({ assets }: { assets: PickerAsset[] }) {
+export function AssetPicker({ assets }: { assets: PickerAsset[] | null }) {
   const id = useId();
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
@@ -44,7 +45,7 @@ export function AssetPicker({ assets }: { assets: PickerAsset[] }) {
   const [pending, startTransition] = useTransition();
 
   const searching = query.trim() !== "";
-  const { groups, matched } = useMemo(() => pickerList(assets, query), [assets, query]);
+  const { groups, matched } = useMemo(() => pickerList(assets ?? [], query), [assets, query]);
   const rows = useMemo(() => groups.flatMap((g) => g.assets), [groups]);
   // Each group with the place of its first row among all the rows, which is what the arrows count in.
   const sections = useMemo(() => groups.map((g, i) => ({ ...g, start: groups.slice(0, i).reduce((n, before) => n + before.assets.length, 0) })), [groups]);
@@ -129,7 +130,7 @@ export function AssetPicker({ assets }: { assets: PickerAsset[] }) {
             role="combobox"
             aria-label="Find an asset"
             aria-expanded={open}
-            aria-controls={`${id}-list`}
+            aria-controls={open ? `${id}-list` : undefined}
             aria-autocomplete="list"
             aria-activedescendant={open && active !== null ? optionId(active) : undefined}
             aria-busy={pending || undefined}
@@ -186,21 +187,25 @@ export function AssetPicker({ assets }: { assets: PickerAsset[] }) {
                 </div>
               ))}
             </div>
-            {rows.length === 0 && <p className={styles.none}>No asset matches &ldquo;{query.trim()}&rdquo;.</p>}
+            {assets === null ? (
+              <p className={styles.none}>The assets can&apos;t be read just now.</p>
+            ) : (
+              rows.length === 0 && <p className={styles.none}>No asset matches &ldquo;{query.trim()}&rdquo;.</p>
+            )}
             {searching && matched > rows.length && (
               <p className={styles.more}>
                 The closest {rows.length.toLocaleString("en-US")} of {matched.toLocaleString("en-US")} matches.
               </p>
             )}
             <Link href={ASSETS_DIRECTORY} className={styles.all} tabIndex={-1}>
-              Browse all {assets.length.toLocaleString("en-US")} assets <span aria-hidden>→</span>
+              {assets === null ? "Browse all assets" : `Browse all ${assets.length.toLocaleString("en-US")} assets`} <span aria-hidden>→</span>
             </Link>
           </div>
         )}
       </div>
       <Link href={ASSETS_DIRECTORY} className={styles.browse}>Browse all assets</Link>
       <span className="visually-hidden" role="status">
-        {pending && opening ? `Opening ${opening}` : open ? `${matched.toLocaleString("en-US")} ${matched === 1 ? "asset" : "assets"}` : ""}
+        {pending && opening ? `Opening ${opening}` : !open ? "" : assets === null ? "The assets can't be read just now" : `${matched.toLocaleString("en-US")} ${matched === 1 ? "asset" : "assets"}`}
       </span>
     </div>
   );

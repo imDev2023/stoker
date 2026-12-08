@@ -9,14 +9,16 @@ import styles from "./layout.module.css";
 
 /**
  * Every asset the picker offers this visitor (#325): Solana's registry and each EVM chain they are shown. A chain
- * whose list can't be read just now is left out, as the directory leaves it out, never the page.
+ * whose list can't be read just now is left out, as the directory leaves it out. The registry itself is guarded too:
+ * an asset's page needs none of this to be drawn (an EVM asset's reads nothing of Solana's registry at all), so a
+ * read that fails here never takes the page with it. Null then, and the picker says the assets can't be read.
  */
 async function pickerFor(chains: readonly Chain[]) {
-  const [{ quotes }, evmLists] = await Promise.all([
-    listQuotes(),
+  const [registry, evmLists] = await Promise.all([
+    listQuotes().catch(() => null),
     Promise.all(evmChainsOf(chains).map((chain) => listEvmQuoteAssets(chain).catch(() => null))),
   ]);
-  return pickerAssets(quotes, evmLists.filter((list) => list !== null));
+  return registry && pickerAssets(registry.quotes, evmLists.filter((list) => list !== null));
 }
 
 /**
