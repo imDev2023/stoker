@@ -43,10 +43,10 @@ function expectGasWithin(receipt: { gasUsed: bigint }, p: { transaction: { gas: 
  * A cost said before the First Buy could be tried (the launch without it and the measured allowance, `FIRST_BUY_GAS`):
  * not under what the launch then used, and not far over it.
  */
-function expectGasForeseen(receipt: { gasUsed: bigint }, said: { cost: { gas: string } }) {
+function expectGasForeseen(receipt: { gasUsed: bigint }, said: { cost: { gas: string } }, label?: string) {
   const ratio = Number(receipt.gasUsed) / Number(said.cost.gas);
-  expect(ratio).toBeGreaterThan(0.75);
-  expect(ratio).toBeLessThanOrEqual(1);
+  expect(ratio, label).toBeGreaterThan(0.75);
+  expect(ratio, label).toBeLessThanOrEqual(1);
 }
 
 describe.skipIf(!hasEvm)("EVM launch: what a chain offers, and what a launch would buy and cost", () => {
@@ -219,6 +219,47 @@ describe.skipIf(!hasEvm)("EVM launch: prepared by the API, sent by the Creator's
     const half = await refusal({ ...other, salt: again.salt, permitSignature: signature, image: null });
     expect(half).toMatchObject({ status: 400, error: "A permit's signature and its deadline come together. Send both, or neither." });
   });
+
+  test("the cost said before a permit is signed is not under for any type of launch, in either order of the pool's two currencies (#311)", async () => {
+    // A Reward and a Stoke Launch's First Buy books a tax on top of the fees, and the pool's currency order (which the
+    // coin's address decides) moves the swap's cost: before #311 the allowance was under for both taxed types, by 3%
+    // to 5%, whatever the order.
+    await listCrwd();
+    const amount = 4n * 10n ** 16n;
+    const shapes = {
+      standard: { form: {}, quote: {} },
+      reward: { form: { rewardTax: "500", rewardPayout: "quote", rewardBurn: "2500", rewardLiquidity: "2500" }, quote: { taxBps: "500" } },
+      stoke: { form: { liquidityTax: "500" }, quote: { taxBps: "500" } },
+      lock: { form: { lockBps: "2000", lockCliffSeconds: String(WEEK), lockUnlockSeconds: "0" }, quote: { lockBps: "2000" } },
+    };
+    for (const [type, shape] of Object.entries(shapes)) {
+      for (const quoteIsCurrency0 of [true, false]) {
+        // A fresh wallet, so its permit nonce and its Credit in the asset are written for the first time.
+        const creator = await evmWallet();
+        await fundWith(CRWD, creator.address, 10n ** 17n);
+        const said = await quoted({ quote: CRWD, creator: creator.address, firstBuy: amount.toString(), ...shape.quote });
+        // The coin's address follows the salt the API draws, so a launch is prepared again until it puts the pool's
+        // currencies in the order wanted: CRWD's address is high, so the Quote Asset is currency0 about one time in 12.
+        let form: Parameters<typeof prepared>[0] = { creator: creator.address };
+        let first: Awaited<ReturnType<typeof prepared>> | null = null;
+        for (let i = 0; i < 150 && !first; i++) {
+          form = { creator: creator.address, quote: CRWD, ...ownName(), firstBuy: amount.toString(), ...shape.form };
+          const p = await prepared(form);
+          if ((BigInt(CRWD) < BigInt(p.coin)) === quoteIsCurrency0) first = p;
+        }
+        if (!first) throw new Error(`no ${type} launch put the Quote Asset as currency${quoteIsCurrency0 ? 0 : 1}`);
+        expect(first.step).toBe("permit");
+        const signature = await signTypedData(creator, first.permit!);
+        const second = await prepared({ ...form, salt: first.salt, permitDeadline: first.permitDeadline!, permitSignature: signature, image: null });
+        const receipt = await send(creator, second.transaction!);
+        const label = `${type}, the Quote Asset as currency${quoteIsCurrency0 ? 0 : 1}`;
+        expect(launchedIn(receipt), label).toMatchObject({ coin: first.coin, quote: CRWD, firstBuy: amount });
+        expectGasForeseen(receipt, first, label);
+        expectGasForeseen(receipt, said, label);
+        expectGasWithin(receipt, second);
+      }
+    }
+  }, 600_000);
 
   test("a First Buy in an asset with no permit takes an approval of exactly the First Buy, then the launch", async () => {
     // A coin of ours is a plain ERC-20 with no permit: listed on the fork's registry, it is a Quote Asset like any other.
