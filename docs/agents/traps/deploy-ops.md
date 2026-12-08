@@ -57,3 +57,12 @@ The text is the original's, one sentence a line.
 - Each EVM deployment's jobs read two Worker secrets, `<CHAIN>_KEEPER_KEY` and `<CHAIN>_LADDER_KEY` (32-byte hex private keys); neither is set anywhere today, and only the owner sets them, after the Admin has appointed their addresses in that chain's StokerKeys (propose, then accept from the key itself).
 - The Keeper pays every job's gas and the chain's Volume Rebates from its own balance, which the owner funds by hand; under `keeperMinBalance` (0.01 of the native asset unless the deployment sets it) the chain's `keeper_low` alert opens and no rebate is paid.
 - `GET /v1/operator/evm-keys` shows each key's address on the chain, whether this API holds it, and the Keeper's balance.
+
+## EVM chains' RPC endpoints (#320)
+
+- The devnet API reads testnet 46630 through two endpoints since #320 (owner, 2026-12-08): `ROBINHOOD_RPC_URL`, the secret holding Alchemy's Robinhood testnet URL, for every call but logs, and `ROBINHOOD_LOGS_RPC_URL`, the chain's public RPC as a plain var, for every `eth_getLogs`.
+  Neither endpoint can do the whole job alone (measured 2026-12-04 and 06): the public RPC takes a log read of 100,000 blocks but answered 429 to the volume of point reads once the Keeper, the ladder and the Reward Engine ran beside the Indexer, the evm-quotes job and the site; Alchemy's free tier takes the point reads but refuses `eth_getLogs` over 10 blocks, about 27 reads a minute at the testnet's 4.44 blocks a second just to keep pace.
+- A Worker secret cannot share a plain var's name, so a deploy from `main` with the var gone and before the owner's `wrangler secret put ROBINHOOD_RPC_URL` leaves the API on Solana alone: `/v1/chains` lists no EVM chain and the `indexer` job says `ROBINHOOD_RPC_URL is not set`.
+  The secret goes on right after that deploy, never before it (the var still holds the name until then).
+- The chain-id check holds both endpoints: an `indexer` run refuses `<CHAIN>_LOGS_RPC_URL` answering for another chain by its name, as it does `<CHAIN>_RPC_URL`, and every error has both URLs taken out (`withoutRpcUrl`).
+- Unset, `<CHAIN>_LOGS_RPC_URL` changes nothing: logs go through `<CHAIN>_RPC_URL`, as they do on production and in the test stack.
